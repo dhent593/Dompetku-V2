@@ -17,6 +17,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { formatCurrency, formatNumberInput, parseNumberInput, formatTxDateTime, computeTxDateGroup } from '@/lib/utils';
 import { dataService } from '@/lib/dataService';
 import { Transaction } from '@/types';
+import { CustomDropdown } from '@/components/common/CustomDropdown';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
 
 export const TransactionDetailModal: React.FC = () => {
@@ -382,17 +383,15 @@ export const TransactionDetailModal: React.FC = () => {
                   <label className="text-[11px] text-slate-700 dark:text-[#7B88A6] font-medium block mb-1">
                     {t('category_label')}
                   </label>
-                  <select
+                  <CustomDropdown
                     value={category}
-                    onChange={(e) => setCategory(e.target.value as any)}
-                    className="w-full bg-slate-50 dark:bg-[#1C2233] border border-slate-200 dark:border-[#273047] rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#635BFF] transition-colors"
-                  >
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setCategory(val as Transaction['category'])}
+                    options={categories.map((c) => ({
+                      value: c.id,
+                      label: c.label,
+                    }))}
+                    placeholder={t('category_label')}
+                  />
                 </div>
 
                 <div>
@@ -414,43 +413,40 @@ export const TransactionDetailModal: React.FC = () => {
                       <label className="text-[11px] text-slate-700 dark:text-[#7B88A6] font-medium block mb-1">
                         {language === 'id' ? 'Kantong Asal' : 'Source Pocket'}
                       </label>
-                      <select
+                      <CustomDropdown
                         value={editPocketId}
-                        onChange={(e) => {
-                          const newSource = e.target.value;
+                        onChange={(newSource) => {
                           setEditPocketId(newSource);
                           if (editDestPocketId === newSource) {
                             const other = pockets.find((p) => p.id !== newSource);
                             if (other) setEditDestPocketId(other.id);
                           }
                         }}
-                        className="w-full bg-slate-50 dark:bg-[#1C2233] border border-slate-200 dark:border-[#273047] rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#635BFF] transition-colors"
-                      >
-                        {pockets.map((pkt) => (
-                          <option key={pkt.id} value={pkt.id}>
-                            Kantong {pkt.name}
-                          </option>
-                        ))}
-                      </select>
+                        options={pockets.map((pkt) => ({
+                          value: pkt.id,
+                          label: `Kantong ${pkt.name}`,
+                          badge: `Saldo: ${formatCurrency(pkt.balance)}`,
+                        }))}
+                        placeholder={language === 'id' ? 'Pilih Kantong Asal' : 'Select Source Pocket'}
+                      />
                     </div>
 
                     <div>
                       <label className="text-[11px] text-slate-700 dark:text-[#7B88A6] font-medium block mb-1">
                         {language === 'id' ? 'Kantong Tujuan' : 'Destination Pocket'}
                       </label>
-                      <select
+                      <CustomDropdown
                         value={editDestPocketId}
-                        onChange={(e) => setEditDestPocketId(e.target.value)}
-                        className="w-full bg-slate-50 dark:bg-[#1C2233] border border-slate-200 dark:border-[#273047] rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#635BFF] transition-colors"
-                      >
-                        {pockets
+                        onChange={(val) => setEditDestPocketId(val)}
+                        options={pockets
                           .filter((p) => p.id !== editPocketId)
-                          .map((pkt) => (
-                            <option key={pkt.id} value={pkt.id}>
-                              Kantong {pkt.name}
-                            </option>
-                          ))}
-                      </select>
+                          .map((pkt) => ({
+                            value: pkt.id,
+                            label: `Kantong ${pkt.name}`,
+                            badge: `Saldo: ${formatCurrency(pkt.balance)}`,
+                          }))}
+                        placeholder={language === 'id' ? 'Pilih Kantong Tujuan' : 'Select Destination Pocket'}
+                      />
                     </div>
                   </>
                 ) : (
@@ -464,17 +460,24 @@ export const TransactionDetailModal: React.FC = () => {
                         ? 'Kantong Digunakan'
                         : 'Pocket Used'}
                     </label>
-                    <select
+                    <CustomDropdown
                       value={editPocketId}
-                      onChange={(e) => setEditPocketId(e.target.value)}
-                      className="w-full bg-slate-50 dark:bg-[#1C2233] border border-slate-200 dark:border-[#273047] rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#635BFF] transition-colors"
-                    >
-                      {pockets.map((pkt) => (
-                        <option key={pkt.id} value={pkt.id}>
-                          Kantong {pkt.name}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setEditPocketId(val)}
+                      options={pockets.map((pkt) => ({
+                        value: pkt.id,
+                        label: `Kantong ${pkt.name}`,
+                        badge: `Saldo: ${formatCurrency(pkt.balance)}`,
+                      }))}
+                      placeholder={
+                        type === 'income'
+                          ? language === 'id'
+                            ? 'Kantong Tujuan'
+                            : 'Target Pocket'
+                          : language === 'id'
+                          ? 'Kantong Digunakan'
+                          : 'Pocket Used'
+                      }
+                    />
                   </div>
                 )}
 

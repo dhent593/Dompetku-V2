@@ -7,11 +7,11 @@ import {
   AlertCircle,
   CheckCircle2,
   Calendar,
-  ChevronDown,
   Wallet,
 } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { CustomDropdown } from '@/components/common/CustomDropdown';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
 import { formatCurrency, formatNumberInput, parseNumberInput } from '@/lib/utils';
 
@@ -155,26 +155,16 @@ export const MovePocketFundsModal: React.FC = () => {
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                     {t('from_pocket')}
                   </label>
-                  <div className="relative">
-                    <select
-                      value={sourcePocketId}
-                      onChange={(e) => handleSourceChange(e.target.value)}
-                      className="w-full appearance-none bg-slate-50 dark:bg-[#181E2E] border border-slate-200 dark:border-[#273047] rounded-2xl px-4 py-3 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-[#635BFF] focus:bg-white dark:focus:bg-[#1C2336] transition-colors cursor-pointer pr-10"
-                    >
-                      {pockets.map((p) => (
-                        <option
-                          key={p.id}
-                          value={p.id}
-                          className="bg-white dark:bg-[#141824] text-slate-900 dark:text-white py-1.5"
-                        >
-                          {p.name} — Saldo: {formatCurrency(p.balance)}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400">
-                      <ChevronDown className="w-4 h-4" />
-                    </div>
-                  </div>
+                  <CustomDropdown
+                    value={sourcePocketId}
+                    onChange={(val) => handleSourceChange(val)}
+                    options={pockets.map((p) => ({
+                      value: p.id,
+                      label: p.name,
+                      badge: `Saldo: ${formatCurrency(p.balance)}`,
+                    }))}
+                    placeholder={t('from_pocket')}
+                  />
                 </div>
 
                 {/* 2. Ke Kantong */}
@@ -182,29 +172,19 @@ export const MovePocketFundsModal: React.FC = () => {
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                     {t('to_pocket')}
                   </label>
-                  <div className="relative">
-                    <select
-                      value={destPocketId}
-                      onChange={(e) => {
-                        setDestPocketId(e.target.value);
-                        setError(null);
-                      }}
-                      className="w-full appearance-none bg-slate-50 dark:bg-[#181E2E] border border-slate-200 dark:border-[#273047] rounded-2xl px-4 py-3 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-[#635BFF] focus:bg-white dark:focus:bg-[#1C2336] transition-colors cursor-pointer pr-10"
-                    >
-                      {availableDestPockets.map((p) => (
-                        <option
-                          key={p.id}
-                          value={p.id}
-                          className="bg-white dark:bg-[#141824] text-slate-900 dark:text-white py-1.5"
-                        >
-                          {p.name} — Saldo: {formatCurrency(p.balance)}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400">
-                      <ChevronDown className="w-4 h-4" />
-                    </div>
-                  </div>
+                  <CustomDropdown
+                    value={destPocketId}
+                    onChange={(val) => {
+                      setDestPocketId(val);
+                      setError(null);
+                    }}
+                    options={availableDestPockets.map((p) => ({
+                      value: p.id,
+                      label: p.name,
+                      badge: `Saldo: ${formatCurrency(p.balance)}`,
+                    }))}
+                    placeholder={t('to_pocket')}
+                  />
                 </div>
 
                 {/* 3. Nominal Transfer */}

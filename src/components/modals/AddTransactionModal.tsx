@@ -6,10 +6,10 @@ import {
   X,
   AlertCircle,
   Calendar,
-  ChevronDown,
 } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { CustomDropdown } from '@/components/common/CustomDropdown';
 import { formatCurrency, formatNumberInput, parseNumberInput } from '@/lib/utils';
 import { Transaction } from '@/types';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
@@ -190,29 +190,19 @@ export const AddTransactionModal: React.FC = () => {
                     </button>
                   </div>
                 ) : (
-                  <div className="relative">
-                    <select
-                      value={selectedPocketId}
-                      onChange={(e) => {
-                        setSelectedPocketId(e.target.value);
-                        setError(null);
-                      }}
-                      className="w-full appearance-none bg-slate-50 dark:bg-[#181E2E] border border-slate-200 dark:border-[#273047] rounded-2xl px-4 py-3 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-[#635BFF] focus:bg-white dark:focus:bg-[#1C2336] transition-colors cursor-pointer pr-10"
-                    >
-                      {pockets.map((pkt) => (
-                        <option
-                          key={pkt.id}
-                          value={pkt.id}
-                          className="bg-white dark:bg-[#141824] text-slate-900 dark:text-white py-1.5"
-                        >
-                          {pkt.name} — Saldo: {formatCurrency(pkt.balance)}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400">
-                      <ChevronDown className="w-4 h-4" />
-                    </div>
-                  </div>
+                  <CustomDropdown
+                    value={selectedPocketId}
+                    onChange={(val) => {
+                      setSelectedPocketId(val);
+                      setError(null);
+                    }}
+                    options={pockets.map((pkt) => ({
+                      value: pkt.id,
+                      label: pkt.name,
+                      badge: `Saldo: ${formatCurrency(pkt.balance)}`,
+                    }))}
+                    placeholder={type === 'income' ? t('select_dest_pocket') : t('select_source_pocket')}
+                  />
                 )}
               </div>
 
@@ -267,26 +257,15 @@ export const AddTransactionModal: React.FC = () => {
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                   {t('select_category')}
                 </label>
-                <div className="relative">
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value as Transaction['category'])}
-                    className="w-full appearance-none bg-slate-50 dark:bg-[#181E2E] border border-slate-200 dark:border-[#273047] rounded-2xl px-4 py-2.5 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-[#635BFF] focus:bg-white dark:focus:bg-[#1C2336] transition-colors cursor-pointer pr-10"
-                  >
-                    {(type === 'income' ? incomeCategories : expenseCategories).map((c) => (
-                      <option
-                        key={c.id}
-                        value={c.id}
-                        className="bg-white dark:bg-[#141824] text-slate-900 dark:text-white py-1.5"
-                      >
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400">
-                    <ChevronDown className="w-4 h-4" />
-                  </div>
-                </div>
+                <CustomDropdown
+                  value={category}
+                  onChange={(val) => setCategory(val as Transaction['category'])}
+                  options={(type === 'income' ? incomeCategories : expenseCategories).map((c) => ({
+                    value: c.id,
+                    label: c.label,
+                  }))}
+                  placeholder={t('select_category')}
+                />
               </div>
 
               {/* Field 5: Tanggal Transaksi */}
