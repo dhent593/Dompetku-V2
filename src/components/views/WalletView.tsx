@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, Reorder, useDragControls } from 'framer-motion';
+import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
 import { registerBackHandler } from '@/hooks/useSystemBackHandler';
 import {
   ChevronLeft,
@@ -41,11 +43,14 @@ import {
   DollarSign,
   AlertTriangle,
   X,
+  History,
+  Wallet,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatCurrency, formatNumberInput, parseNumberInput } from '@/lib/utils';
+import { formatCurrency, formatNumberInput, parseNumberInput, formatTxDate } from '@/lib/utils';
+import { CustomDropdown } from '@/components/common/CustomDropdown';
 import { NoteItem, WishlistItem, PaymentCard, AssetItem, DebtItem, CategoryBudget, Transaction, Pocket } from '@/types';
 
 type SubViewType = 'hub' | 'pockets' | 'debts' | 'assets' | 'budgets' | 'bank_accounts' | 'notes' | 'wishlist';
@@ -347,6 +352,12 @@ export const WalletView: React.FC = () => {
   const [debtPayAmount, setDebtPayAmount] = useState<string>('');
   const [debtPayPocketId, setDebtPayPocketId] = useState<string>('');
   const [debtPayError, setDebtPayError] = useState<string | null>(null);
+  const [isDebtHistoryOpen, setIsDebtHistoryOpen] = useState<boolean>(false);
+  const [isMounted, setIsMounted] = useState<boolean>(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
   // Register system back button handler for WalletView sub-views and internal modals
   useEffect(() => {
@@ -456,7 +467,7 @@ export const WalletView: React.FC = () => {
   const [newDebtLender, setNewLender] = useState('');
   const [newDebtTotal, setNewDebtTotal] = useState('');
   const [newDebtDueDate, setNewDebtDueDate] = useState('');
-  const [newDebtInstallments, setNewDebtInstallments] = useState('12');
+  const [newDebtInstallments, setNewDebtInstallments] = useState('');
 
   // Form states for Card
   const [newCardBank, setNewCardBank] = useState('Bank Mandiri');
@@ -708,9 +719,13 @@ export const WalletView: React.FC = () => {
   // Open Debt Detail Popup
   const handleOpenDebtDetail = (debt: DebtItem) => {
     setSelectedDebtDetail(debt);
-    const count = debt.installmentCount && debt.installmentCount > 0 ? debt.installmentCount : 12;
-    const perInstallment = Math.round(debt.totalAmount / count);
-    setDebtPayAmount(formatNumberInput(Math.min(perInstallment, debt.remainingAmount)));
+    setIsDebtHistoryOpen(false);
+    if (debt.installmentCount && debt.installmentCount > 0) {
+      const perInstallment = Math.round(debt.totalAmount / debt.installmentCount);
+      setDebtPayAmount(formatNumberInput(Math.min(perInstallment, debt.remainingAmount)));
+    } else {
+      setDebtPayAmount('');
+    }
     setDebtPayPocketId(pockets[0]?.id || 'none');
     setDebtPayError(null);
   };
@@ -769,7 +784,7 @@ export const WalletView: React.FC = () => {
     const totalNum = parseNumberInput(newDebtTotal);
     if (!newDebtTitle.trim() || isNaN(totalNum) || totalNum <= 0) return;
 
-    const countNum = parseInt(newDebtInstallments) || 12;
+    const countNum = newDebtInstallments.trim() ? parseInt(newDebtInstallments, 10) : undefined;
     addDebt({
       title: newDebtTitle.trim(),
       lender: newDebtLender.trim() || (language === 'id' ? 'Lainnya' : 'Other'),
@@ -785,6 +800,7 @@ export const WalletView: React.FC = () => {
     setNewLender('');
     setNewDebtTotal('');
     setNewDebtDueDate('');
+    setNewDebtInstallments('');
     setShowAddDebtModal(false);
     setToastMessage(language === 'id' ? 'Hutang baru berhasil dicatat!' : 'New debt recorded successfully!');
     setTimeout(() => setToastMessage(null), 2400);
@@ -3230,56 +3246,77 @@ export const WalletView: React.FC = () => {
       </AnimatePresence>
 
       {/* Modal: Rincian Hutang & Form Bayar Cicilan */}
-      <AnimatePresence>
-        {selectedDebtDetail && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setSelectedDebtDetail(null)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
-            />
-            <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ type: 'spring', damping: 28, stiffness: 350 }}
-              className="relative w-full max-w-md bg-white dark:bg-[#141824] rounded-t-[28px] sm:rounded-[28px] p-6 shadow-2xl z-10 max-h-[90vh] overflow-y-auto"
-            >
-              {/* Header */}
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-                <div className="flex items-center space-x-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center">
-                    <Receipt className="w-5 h-5 stroke-[2]" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                      {selectedDebtDetail.title}
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {selectedDebtDetail.lender}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedDebtDetail(null)}
-                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-white/80 flex items-center justify-center hover:bg-slate-200 dark:hover:bg-white/20 transition-colors"
+      {isMounted &&
+        createPortal(
+          <AnimatePresence>
+            {selectedDebtDetail && (
+              <motion.div
+                key="debt-detail-backdrop"
+                variants={snappyBackdropVariants}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                onClick={() => setSelectedDebtDetail(null)}
+                className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/75 backdrop-blur-[2px]"
+              >
+                <motion.div
+                  key="debt-detail-card"
+                  variants={snappyGelVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  onClick={(e) => e.stopPropagation()}
+                  className="relative w-full max-w-sm sm:max-w-md bg-white dark:bg-[#141824] rounded-[24px] sm:rounded-[28px] p-5 sm:p-6 shadow-2xl z-10 max-h-[92vh] overflow-y-auto scrollbar-none transform-gpu will-change-transform border border-slate-200/80 dark:border-white/[0.08]"
                 >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+                  {/* Header */}
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center space-x-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+                        <Receipt className="w-5 h-5 stroke-[2]" />
+                      </div>
+                      <div>
+                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                          {selectedDebtDetail.title}
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {selectedDebtDetail.lender}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDebtDetail(null)}
+                      className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-white/80 flex items-center justify-center hover:bg-slate-200 dark:hover:bg-white/20 transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
 
               {/* Progress & Detail Content */}
               {(() => {
-                const total = selectedDebtDetail.totalAmount;
-                const remaining = selectedDebtDetail.remainingAmount;
+                const currentDebt = debts.find((d) => d.id === selectedDebtDetail.id) || selectedDebtDetail;
+                const total = currentDebt.totalAmount;
+                const remaining = currentDebt.remainingAmount;
                 const paid = Math.max(0, total - remaining);
                 const percent = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 100;
-                const totalCount = selectedDebtDetail.installmentCount || 12;
-                const paidCount = selectedDebtDetail.paidInstallments || 0;
-                const isPaidOff = selectedDebtDetail.status === 'paid_off' || remaining <= 0;
+                const hasFixedTenor = Boolean(currentDebt.installmentCount && currentDebt.installmentCount > 0);
+                const totalCount = currentDebt.installmentCount || 0;
+                const paidCount = currentDebt.paidInstallments || 0;
+                const isPaidOff = currentDebt.status === 'paid_off' || remaining <= 0;
+                const paymentHistory = currentDebt.paymentHistory || [];
+
+                const pocketOptions = [
+                  {
+                    value: 'none',
+                    label: language === 'id' ? 'Pembayaran Manual / Tunai' : 'Manual / Cash Payment',
+                    badge: language === 'id' ? 'Tanpa Potong Kantong' : 'No Pocket Deduction',
+                  },
+                  ...pockets.map((p) => ({
+                    value: p.id,
+                    label: p.name,
+                    badge: `Saldo: ${formatCurrency(p.balance)}`,
+                  })),
+                ];
 
                 return (
                   <div className="space-y-4 my-4">
@@ -3325,7 +3362,13 @@ export const WalletView: React.FC = () => {
                     <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-white/[0.04] space-y-2">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-slate-700 dark:text-white/90">
-                          {paidCount} dari {totalCount}x Cicilan
+                          {hasFixedTenor
+                            ? `${paidCount} dari ${totalCount}x Cicilan`
+                            : paidCount > 0
+                            ? `${paidCount}x Pembayaran (Fleksibel)`
+                            : language === 'id'
+                            ? 'Cicilan Fleksibel (Bebas)'
+                            : 'Flexible Installments'}
                         </span>
                         <span className="font-bold text-slate-900 dark:text-white">
                           {percent}%
@@ -3340,64 +3383,150 @@ export const WalletView: React.FC = () => {
                         />
                       </div>
                       <div className="flex items-center justify-between text-[10px] text-slate-400 pt-0.5">
-                        <span>Jatuh Tempo: {selectedDebtDetail.dueDate}</span>
-                        <span>{formatCurrency(remaining)} tersisa</span>
+                        <span>{language === 'id' ? 'Jatuh Tempo:' : 'Due Date:'} {currentDebt.dueDate}</span>
+                        <span>{formatCurrency(remaining)} {language === 'id' ? 'tersisa' : 'remaining'}</span>
                       </div>
+                    </div>
+
+                    {/* Accordion: Riwayat Pembayaran Cicilan */}
+                    <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] overflow-hidden bg-slate-50/60 dark:bg-white/[0.02] transition-colors">
+                      <button
+                        type="button"
+                        onClick={() => setIsDebtHistoryOpen((prev) => !prev)}
+                        className="w-full p-3.5 flex items-center justify-between text-left hover:bg-slate-100/70 dark:hover:bg-white/[0.04] transition-colors cursor-pointer group"
+                      >
+                        <div className="flex items-center space-x-2.5">
+                          <div className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center flex-shrink-0">
+                            <History className="w-3.5 h-3.5" />
+                          </div>
+                          <div>
+                            <span className="text-xs font-bold text-slate-900 dark:text-white block group-hover:text-[#635BFF] transition-colors">
+                              {language === 'id' ? 'Riwayat Pembayaran Cicilan' : 'Payment History'}
+                            </span>
+                            <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                              {paymentHistory.length} {language === 'id' ? 'kali pembayaran tercatat' : 'recorded payments'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center space-x-1.5">
+                          <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 bg-white dark:bg-white/10 px-2 py-0.5 rounded-full border border-slate-200/60 dark:border-transparent">
+                            {paymentHistory.length}
+                          </span>
+                          <motion.div
+                            animate={{ rotate: isDebtHistoryOpen ? 180 : 0 }}
+                            transition={{ duration: 0.2 }}
+                            className="text-slate-400"
+                          >
+                            <ChevronDown className="w-4 h-4" />
+                          </motion.div>
+                        </div>
+                      </button>
+
+                      <AnimatePresence initial={false}>
+                        {isDebtHistoryOpen && (
+                          <motion.div
+                            key="debt-history-content"
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.25, ease: 'easeInOut' }}
+                            className="overflow-hidden"
+                          >
+                            <div className="px-3.5 pb-3.5 pt-1 border-t border-slate-200/60 dark:border-white/[0.06] space-y-2">
+                              {paymentHistory.length === 0 ? (
+                                <div className="text-center py-4">
+                                  <p className="text-xs text-slate-400 dark:text-slate-500 italic">
+                                    {language === 'id' ? 'Belum ada riwayat pembayaran cicilan.' : 'No installment payment history yet.'}
+                                  </p>
+                                </div>
+                              ) : (
+                                <div className="space-y-2 max-h-48 overflow-y-auto p-1.5 -m-1.5 scrollbar-thin">
+                                  {paymentHistory.map((item, idx) => (
+                                    <div
+                                      key={item.id || `hist_${idx}`}
+                                      className="flex items-center justify-between p-2.5 rounded-xl bg-white dark:bg-[#161B26] border border-slate-100 dark:border-white/[0.04] shadow-xs"
+                                    >
+                                      <div className="flex items-center space-x-2.5 min-w-0">
+                                        <div className="w-2 h-2 rounded-full bg-emerald-500 flex-shrink-0" />
+                                        <div className="min-w-0">
+                                          <span className="text-xs font-semibold text-slate-800 dark:text-white block truncate">
+                                            {item.pocketName || (language === 'id' ? 'Pembayaran Manual' : 'Manual Payment')}
+                                          </span>
+                                          <span className="text-[10px] text-slate-400 dark:text-slate-500 block">
+                                            {formatTxDate(item.date, language)}
+                                          </span>
+                                        </div>
+                                      </div>
+                                      <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex-shrink-0 ml-2">
+                                        +{formatCurrency(item.amount)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
                     </div>
 
                     {/* Bayar Cicilan Form */}
                     {!isPaidOff ? (
                       <form onSubmit={handlePayInstallment} className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
                         <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                          Bayar / Cicil Hutang
+                          {language === 'id' ? 'Bayar / Cicil Hutang' : 'Pay / Installment'}
                         </h4>
 
                         {/* Sumber Dana (Kantong) */}
                         <div>
                           <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block mb-1">
-                            Ambil Saldo Dari Kantong
+                            {language === 'id' ? 'Ambil Saldo Dari Kantong' : 'Pay From Pocket'}
                           </label>
-                          <select
-                            value={debtPayPocketId}
-                            onChange={(e) => setDebtPayPocketId(e.target.value)}
-                            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white outline-none cursor-pointer"
-                          >
-                            <option value="none">
-                              {language === 'id'
-                                ? '🚫 Jangan potong dari kantong manapun (Bayar Manual / Tunai)'
-                                : '🚫 Do not deduct from any pocket (Manual / Cash)'}
-                            </option>
-                            {pockets.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name} — Saldo: {formatCurrency(p.balance)}
-                              </option>
-                            ))}
-                          </select>
+                          <CustomDropdown
+                            value={debtPayPocketId || 'none'}
+                            onChange={(val: string) => setDebtPayPocketId(val)}
+                            options={pocketOptions}
+                            placeholder={language === 'id' ? 'Pilih sumber pembayaran' : 'Select payment source'}
+                          />
                         </div>
 
                         {/* Nominal Cicilan */}
                         <div>
                           <div className="flex items-center justify-between mb-1">
                             <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                              Nominal Pembayaran (Rp)
+                              {language === 'id' ? 'Nominal Pembayaran (Rp)' : 'Payment Amount (Rp)'}
                             </label>
                             <div className="flex items-center space-x-1.5 text-[10px]">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const perInst = Math.round(total / totalCount);
-                                  setDebtPayAmount(formatNumberInput(Math.min(perInst, remaining)));
-                                }}
-                                className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-white/10 text-slate-700 dark:text-white hover:bg-slate-300 dark:hover:bg-white/20 transition-colors cursor-pointer"
-                              >
-                                1x Cicilan
-                              </button>
+                              {hasFixedTenor && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const perInst = Math.round(total / totalCount);
+                                    setDebtPayAmount(formatNumberInput(Math.min(perInst, remaining)));
+                                  }}
+                                  className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-white/10 text-slate-700 dark:text-white hover:bg-slate-300 dark:hover:bg-white/20 transition-colors cursor-pointer font-medium"
+                                >
+                                  1x Cicilan
+                                </button>
+                              )}
+                              {!hasFixedTenor && remaining > 1000 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const half = Math.round(remaining / 2);
+                                    setDebtPayAmount(formatNumberInput(half));
+                                  }}
+                                  className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-white/10 text-slate-700 dark:text-white hover:bg-slate-300 dark:hover:bg-white/20 transition-colors cursor-pointer font-medium"
+                                >
+                                  50% Sisa
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setDebtPayAmount(formatNumberInput(remaining))}
-                                className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-white/10 text-slate-700 dark:text-white hover:bg-slate-300 dark:hover:bg-white/20 transition-colors cursor-pointer"
+                                className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-white/10 text-slate-700 dark:text-white hover:bg-slate-300 dark:hover:bg-white/20 transition-colors cursor-pointer font-medium"
                               >
-                                Lunasi Sisa
+                                {language === 'id' ? 'Lunasi Sisa' : 'Pay Full'}
                               </button>
                             </div>
                           </div>
@@ -3408,7 +3537,7 @@ export const WalletView: React.FC = () => {
                             value={debtPayAmount}
                             onChange={(e) => setDebtPayAmount(formatNumberInput(e.target.value))}
                             className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-semibold text-slate-900 dark:text-white outline-none"
-                            placeholder="Nominal bayar..."
+                            placeholder={hasFixedTenor ? (language === 'id' ? 'Nominal cicilan...' : 'Installment amount...') : (language === 'id' ? 'Masukkan nominal bayar bebas...' : 'Enter payment amount...')}
                           />
                         </div>
 
@@ -3424,7 +3553,7 @@ export const WalletView: React.FC = () => {
                             onClick={() => setSelectedDebtDetail(null)}
                             className="flex-1 py-2.5 rounded-xl bg-rose-500/10 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400 text-xs font-bold hover:bg-rose-500/20 active:scale-95 transition-all cursor-pointer"
                           >
-                            Batal
+                            {language === 'id' ? 'Batal' : 'Cancel'}
                           </button>
                           <button
                             type="submit"
@@ -3453,28 +3582,35 @@ export const WalletView: React.FC = () => {
                 );
               })()}
             </motion.div>
-          </div>
+          </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body
+    )}
 
       {/* Modal: Tambah Catatan Hutang Baru */}
-      <AnimatePresence>
-        {showAddDebtModal && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setShowAddDebtModal(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
-            />
-            <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ type: 'spring', damping: 28, stiffness: 350 }}
-              className="relative w-full max-w-md bg-white dark:bg-[#141824] rounded-t-[28px] sm:rounded-[28px] p-6 shadow-2xl z-10"
-            >
+      {isMounted &&
+        createPortal(
+          <AnimatePresence>
+            {showAddDebtModal && (
+              <motion.div
+                key="add-debt-backdrop"
+                variants={snappyBackdropVariants}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                onClick={() => setShowAddDebtModal(false)}
+                className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/75 backdrop-blur-[2px]"
+              >
+                <motion.div
+                  key="add-debt-card"
+                  variants={snappyGelVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  onClick={(e) => e.stopPropagation()}
+                  className="relative w-full max-w-sm sm:max-w-md bg-white dark:bg-[#141824] rounded-[24px] sm:rounded-[28px] p-5 sm:p-6 shadow-2xl z-10 max-h-[92vh] overflow-y-auto scrollbar-none transform-gpu will-change-transform border border-slate-200/80 dark:border-white/[0.08]"
+                >
               <h3 className="text-base font-bold text-slate-900 dark:text-white mb-4">
                 {language === 'id' ? 'Tambah Catatan Hutang Baru' : 'Add New Debt'}
               </h3>
@@ -3524,12 +3660,15 @@ export const WalletView: React.FC = () => {
                   </div>
                   <div>
                     <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1">
-                      Tenor (Jumlah Cicilan)
+                      {language === 'id' ? 'Tenor (Jumlah Cicilan)' : 'Installments'}{' '}
+                      <span className="text-[10px] text-slate-400 font-normal">
+                        ({language === 'id' ? 'Opsional / Bebas' : 'Optional'})
+                      </span>
                     </label>
                     <input
                       type="number"
                       min="1"
-                      placeholder="12"
+                      placeholder={language === 'id' ? 'Bebas (Tanpa Tenor)' : 'Flexible (No Tenor)'}
                       value={newDebtInstallments}
                       onChange={(e) => setNewDebtInstallments(e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-semibold text-slate-900 dark:text-white outline-none"
@@ -3567,9 +3706,11 @@ export const WalletView: React.FC = () => {
                 </div>
               </form>
             </motion.div>
-          </div>
+          </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body
+    )}
     </div>
   );
 };
