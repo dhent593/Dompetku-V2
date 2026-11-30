@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency, getTxPocketLabel } from '@/lib/utils';
 import { TimeFilter, AnalyticType, Transaction } from '@/types';
 
 // Helper for smooth Catmull-Rom to Cubic Bezier curve conversion
@@ -59,7 +59,7 @@ function getSplinePath(points: { x: number; y: number }[]): { linePath: string; 
 }
 
 export const AnalyticsView: React.FC = () => {
-  const { setActiveTab, transactions, setSelectedTransaction, budgets, setActiveModal } = useFinance();
+  const { setActiveTab, transactions, pockets, setSelectedTransaction, budgets, setActiveModal } = useFinance();
   const { language, t } = useLanguage();
   const [activeType, setActiveType] = useState<AnalyticType>('expenses');
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('monthly');
@@ -880,17 +880,11 @@ export const AnalyticsView: React.FC = () => {
                                         </span>
                                         <div className="flex items-center space-x-1.5 text-[10px] text-slate-500 dark:text-[#7B88A6] mt-0.5">
                                           <span>{formatTxDate(tx.date)}</span>
-                                          {tx.time && (
+                                          {getTxPocketLabel(tx, pockets) && (
                                             <>
                                               <span>•</span>
-                                              <span>{tx.time}</span>
-                                            </>
-                                          )}
-                                          {(tx.pocketName || tx.cardNumber) && (
-                                            <>
-                                              <span>•</span>
-                                              <span className="text-[#635BFF] dark:text-[#8E87FF] font-medium truncate max-w-[100px]">
-                                                {tx.pocketName ? `Kantong ${tx.pocketName}` : tx.cardNumber}
+                                              <span className="text-[#635BFF] dark:text-[#8E87FF] font-medium truncate max-w-[120px]">
+                                                {getTxPocketLabel(tx, pockets)}
                                               </span>
                                             </>
                                           )}

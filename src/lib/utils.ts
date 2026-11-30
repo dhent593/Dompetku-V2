@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import type { Transaction, Pocket } from '@/types';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -120,4 +121,20 @@ export function computeTxDateGroup(dateStr: string): 'TODAY' | 'YESTERDAY' | 'EA
 
   return 'OLDER';
 }
+
+/**
+ * Resolves pocket label for a transaction (e.g. "Mandiri", "Mandiri → BRI")
+ */
+export function getTxPocketLabel(tx: Transaction, pockets: Pocket[] = []): string {
+  if (tx.category === 'transfer') {
+    const srcPocket = pockets.find((p) => p.id === tx.pocketId)?.name || tx.pocketName || 'Asal';
+    const dstPocket = pockets.find((p) => p.id === tx.recipient || p.name === tx.recipient)?.name || tx.recipient || 'Tujuan';
+    return `${srcPocket} → ${dstPocket}`;
+  }
+  const pocket = pockets.find((p) => p.id === tx.pocketId)?.name || tx.pocketName;
+  if (pocket) return pocket;
+  if (tx.cardNumber) return tx.cardNumber;
+  return '';
+}
+
 

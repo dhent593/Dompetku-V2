@@ -20,12 +20,13 @@ import {
 } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage, TranslationKey } from '@/context/LanguageContext';
-import { formatCurrency, formatTxDateTime, computeTxDateGroup } from '@/lib/utils';
+import { formatCurrency, formatTxDate, getTxPocketLabel, computeTxDateGroup } from '@/lib/utils';
 import { Transaction } from '@/types';
 
 export const TransactionsView: React.FC = () => {
   const {
     filteredTransactions,
+    pockets,
     setActiveTab,
     setActiveModal,
     setSelectedTransaction,
@@ -313,14 +314,20 @@ export const TransactionsView: React.FC = () => {
                         className="flex items-center justify-between p-4 rounded-[22px] bg-white dark:bg-[#161B29] hover:bg-slate-50 dark:hover:bg-[#1A2031] transition-all cursor-pointer group shadow-sm active:scale-[0.99]"
                         title="Click to view, edit, or delete"
                       >
-                        <div className="flex items-center space-x-3.5">
+                        <div className="flex items-center space-x-3.5 min-w-0 flex-1 mr-3">
                           <div className="w-12 h-12 rounded-[18px] bg-slate-100 dark:bg-[#21283D] flex items-center justify-center flex-shrink-0 shadow-inner group-hover:scale-105 transition-transform">
                             {renderIcon(tx)}
                           </div>
-                          <div>
-                            <h3 className="text-sm font-semibold text-slate-900 dark:text-white tracking-tight">{tx.title}</h3>
-                            <p className="text-[11px] text-slate-500 dark:text-[#7B88A6] mt-0.5 font-medium">
-                              {formatTxDateTime(tx.date, tx.time, language)}
+                          <div className="min-w-0 flex-1">
+                            <h3 className="text-sm font-semibold text-slate-900 dark:text-white tracking-tight truncate">{tx.title}</h3>
+                            <p className="text-[11px] text-slate-500 dark:text-[#7B88A6] mt-0.5 font-medium flex items-center space-x-1.5 truncate">
+                              <span className="flex-shrink-0">{formatTxDate(tx.date, language)}</span>
+                              {getTxPocketLabel(tx, pockets) && (
+                                <>
+                                  <span className="flex-shrink-0">•</span>
+                                  <span className="truncate">{getTxPocketLabel(tx, pockets)}</span>
+                                </>
+                              )}
                             </p>
                           </div>
                         </div>

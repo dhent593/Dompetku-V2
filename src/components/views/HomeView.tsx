@@ -27,7 +27,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatCurrency, formatTxDateTime } from '@/lib/utils';
+import { formatCurrency, formatTxDate, getTxPocketLabel } from '@/lib/utils';
 import { Transaction, Pocket } from '@/types';
 
 const renderPocketIcon = (name: string) => {
@@ -512,16 +512,22 @@ export const HomeView: React.FC = () => {
               className="flex items-center justify-between p-3.5 sm:p-4 rounded-[20px] bg-white dark:bg-[#141824] hover:bg-slate-50 dark:hover:bg-[#181D2B] transition-all cursor-pointer group shadow-sm active:scale-[0.99]"
               title="Click to view, edit, or delete"
             >
-              <div className="flex items-center space-x-3.5">
+              <div className="flex items-center space-x-3.5 min-w-0 flex-1 mr-3">
                 <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-[16px] bg-slate-100 dark:bg-[#1C2233] flex items-center justify-center flex-shrink-0">
                   {renderTxIcon(tx)}
                 </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white tracking-tight">
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white tracking-tight truncate">
                     {tx.title}
                   </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-[#7B88A6] mt-0.5 font-medium">
-                    {formatTxDateTime(tx.date, tx.time, language)}
+                  <p className="text-[11px] text-slate-500 dark:text-[#7B88A6] mt-0.5 font-medium flex items-center space-x-1.5 truncate">
+                    <span className="flex-shrink-0">{formatTxDate(tx.date, language)}</span>
+                    {getTxPocketLabel(tx, pockets) && (
+                      <>
+                        <span className="flex-shrink-0">•</span>
+                        <span className="truncate">{getTxPocketLabel(tx, pockets)}</span>
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
