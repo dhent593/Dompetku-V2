@@ -19,12 +19,12 @@ import {
 } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatCurrency, formatNumberInput, parseNumberInput } from '@/lib/utils';
+import { formatCurrency, formatNumberInput, parseNumberInput, isInternalPocketTransfer } from '@/lib/utils';
 import { Transaction, CategoryBudget } from '@/types';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
 
 export const MonthlyBudgetModal: React.FC = () => {
-  const { activeModal, setActiveModal, budgets, setCategoryBudget, transactions } = useFinance();
+  const { activeModal, setActiveModal, budgets, setCategoryBudget, transactions, pockets } = useFinance();
   const { language } = useLanguage();
 
   const [editingCategory, setEditingCategory] = useState<Transaction['category'] | null>(null);
@@ -38,7 +38,7 @@ export const MonthlyBudgetModal: React.FC = () => {
   const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
   const currentMonthExpenses = transactions.filter((tx) => {
-    return tx.type === 'expense' && tx.category !== 'transfer' && tx.date?.startsWith(currentMonthStr);
+    return tx.type === 'expense' && !isInternalPocketTransfer(tx, pockets) && tx.date?.startsWith(currentMonthStr);
   });
 
   // Calculate actual spending per category

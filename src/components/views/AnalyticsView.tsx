@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatCurrency, formatTxDate, getTxPocketLabel } from '@/lib/utils';
+import { formatCurrency, formatTxDate, getTxPocketLabel, isInternalPocketTransfer } from '@/lib/utils';
 import { TimeFilter, AnalyticType, Transaction } from '@/types';
 
 // Helper for smooth Catmull-Rom to Cubic Bezier curve conversion
@@ -201,11 +201,11 @@ export const AnalyticsView: React.FC = () => {
           (tx) =>
             p.filterFn(tx) &&
             (activeType === 'expenses' ? tx.type === 'expense' : tx.type === 'income') &&
-            tx.category !== 'transfer'
+            !isInternalPocketTransfer(tx, pockets)
         )
         .reduce((sum, tx) => sum + tx.amount, 0);
     });
-  }, [periods, transactions, activeType]);
+  }, [periods, transactions, activeType, pockets]);
 
   // Coordinate calculations
   const maxVal = Math.max(...chartAmounts, 0);
@@ -235,15 +235,15 @@ export const AnalyticsView: React.FC = () => {
 
   const totalPeriodExpense = React.useMemo(() => {
     return selectedPeriodTx
-      .filter((tx) => tx.type === 'expense' && tx.category !== 'transfer')
+      .filter((tx) => tx.type === 'expense' && !isInternalPocketTransfer(tx, pockets))
       .reduce((sum, tx) => sum + tx.amount, 0);
-  }, [selectedPeriodTx]);
+  }, [selectedPeriodTx, pockets]);
 
   const totalPeriodIncome = React.useMemo(() => {
     return selectedPeriodTx
-      .filter((tx) => tx.type === 'income' && tx.category !== 'transfer')
+      .filter((tx) => tx.type === 'income' && !isInternalPocketTransfer(tx, pockets))
       .reduce((sum, tx) => sum + tx.amount, 0);
-  }, [selectedPeriodTx]);
+  }, [selectedPeriodTx, pockets]);
 
   const netCashflow = totalPeriodIncome - totalPeriodExpense;
 
@@ -252,9 +252,9 @@ export const AnalyticsView: React.FC = () => {
     return selectedPeriodTx.filter(
       (tx) =>
         (activeType === 'expenses' ? tx.type === 'expense' : tx.type === 'income') &&
-        tx.category !== 'transfer'
+        !isInternalPocketTransfer(tx, pockets)
     );
-  }, [selectedPeriodTx, activeType]);
+  }, [selectedPeriodTx, activeType, pockets]);
 
   const categoryAggregated = React.useMemo(() => {
     const agg: Record<string, { total: number; count: number }> = {};
@@ -284,7 +284,7 @@ export const AnalyticsView: React.FC = () => {
     return selectedPeriodTx.filter(
       (tx) =>
         tx.category === cat &&
-        tx.category !== 'transfer' &&
+        !isInternalPocketTransfer(tx, pockets) &&
         (activeType === 'expenses' ? tx.type === 'expense' : tx.type === 'income')
     );
   };

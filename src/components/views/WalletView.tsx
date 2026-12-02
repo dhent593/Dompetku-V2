@@ -49,7 +49,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatCurrency, formatNumberInput, parseNumberInput, formatTxDate, getLocalDateString } from '@/lib/utils';
+import { formatCurrency, formatNumberInput, parseNumberInput, formatTxDate, getLocalDateString, isInternalPocketTransfer } from '@/lib/utils';
 import { CustomDropdown } from '@/components/common/CustomDropdown';
 import { NoteItem, WishlistItem, PaymentCard, AssetItem, DebtItem, CategoryBudget, Transaction, Pocket } from '@/types';
 
@@ -523,7 +523,7 @@ export const WalletView: React.FC = () => {
           .filter(
             (tx) =>
               tx.type === 'expense' &&
-              tx.category !== 'transfer' &&
+              !isInternalPocketTransfer(tx, pockets) &&
               budgetedCategorySet.has(tx.category) &&
               tx.date?.startsWith(currentMonthStr)
           )

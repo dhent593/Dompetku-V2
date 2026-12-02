@@ -41,26 +41,55 @@ export async function PATCH(
     const getCur = (pid: string) =>
       expected.has(pid) ? expected.get(pid)! : (pocketsBefore.find((p) => p.id === pid)?.balance ?? 0);
 
+    const wasInternalTransfer =
+      existingRow.category === 'transfer' &&
+      Boolean(
+        existingRow.recipient &&
+          UUID_REGEX.test(existingRow.recipient) &&
+          pocketsBefore.some((p) => p.id === existingRow.recipient)
+      );
+
     // Revert existing transaction delta in exact arithmetic
     if (existingRow.pocket_id && pocketsBefore.some((p) => p.id === existingRow.pocket_id)) {
       const oldAmt = Number(existingRow.amount);
       const revDelta =
-        existingRow.category === 'transfer' || existingRow.type === 'expense' ? oldAmt : -oldAmt;
+        wasInternalTransfer || existingRow.type === 'expense' ? oldAmt : -oldAmt;
       expected.set(existingRow.pocket_id, getCur(existingRow.pocket_id) + revDelta);
     }
-    if (existingRow.category === 'transfer' && existingRow.recipient && UUID_REGEX.test(existingRow.recipient)) {
-      if (pocketsBefore.some((p) => p.id === existingRow.recipient)) {
-        expected.set(existingRow.recipient, getCur(existingRow.recipient) - Number(existingRow.amount));
-      }
+    if (wasInternalTransfer && existingRow.recipient) {
+      expected.set(existingRow.recipient, getCur(existingRow.recipient) - Number(existingRow.amount));
     }
 
     // Build payload
     const nextCategory = updates.category !== undefined ? updates.category : existingRow.category;
-    const nextType = nextCategory === 'transfer' ? 'expense' : (updates.type !== undefined ? updates.type : existingRow.type);
     const nextAmount = updates.amount !== undefined ? Number(updates.amount) : Number(existingRow.amount);
     if (isNaN(nextAmount) || nextAmount <= 0) {
       return NextResponse.json({ error: 'Invalid amount' }, { status: 400 });
     }
+
+    let nextPocketId: string | null = existingRow.pocket_id;
+    let nextRecipient: string | null = existingRow.recipient;
+    if (nextCategory === 'transfer') {
+      if ('recipient' in updates) {
+        nextRecipient =
+          updates.recipient && UUID_REGEX.test(updates.recipient) ? updates.recipient : null;
+      }
+    } else {
+      nextRecipient = null;
+    }
+
+    const willBeInternalTransfer =
+      nextCategory === 'transfer' &&
+      Boolean(
+        nextRecipient &&
+          UUID_REGEX.test(nextRecipient) &&
+          pocketsBefore.some((p) => p.id === nextRecipient)
+      );
+    const nextType = willBeInternalTransfer
+      ? 'expense'
+      : updates.type !== undefined
+      ? updates.type
+      : existingRow.type;
 
     const payload: Record<string, any> = {};
     if (updates.title !== undefined) payload.title = updates.title;
@@ -76,32 +105,26 @@ export async function PATCH(
     if (updates.note !== undefined) payload.note = updates.note;
     if (updates.pocketName !== undefined) payload.pocket_name = updates.pocketName;
 
-    let nextPocketId: string | null = existingRow.pocket_id;
     if ('pocketId' in updates) {
       nextPocketId = updates.pocketId && UUID_REGEX.test(updates.pocketId) ? updates.pocketId : null;
       payload.pocket_id = nextPocketId;
     }
 
-    let nextRecipient: string | null = existingRow.recipient;
     if (nextCategory === 'transfer') {
       if ('recipient' in updates) {
-        nextRecipient = updates.recipient || null;
         payload.recipient = nextRecipient;
       }
     } else {
-      nextRecipient = null;
       payload.recipient = null;
     }
 
     // Apply new transaction delta in exact arithmetic
     if (nextPocketId && pocketsBefore.some((p) => p.id === nextPocketId)) {
-      const appDelta = nextCategory === 'transfer' || nextType === 'expense' ? -nextAmount : nextAmount;
+      const appDelta = willBeInternalTransfer || nextType === 'expense' ? -nextAmount : nextAmount;
       expected.set(nextPocketId, getCur(nextPocketId) + appDelta);
     }
-    if (nextCategory === 'transfer' && nextRecipient && UUID_REGEX.test(nextRecipient)) {
-      if (pocketsBefore.some((p) => p.id === nextRecipient)) {
-        expected.set(nextRecipient, getCur(nextRecipient) + nextAmount);
-      }
+    if (willBeInternalTransfer && nextRecipient) {
+      expected.set(nextRecipient, getCur(nextRecipient) + nextAmount);
     }
 
     // Validate no negative balance resulted
@@ -164,13 +187,19 @@ export async function DELETE(
     const expected = new Map<string, number>();
     if (existingRow) {
       const amt = Number(existingRow.amount);
+      const wasInternalTransfer =
+        existingRow.category === 'transfer' &&
+        Boolean(
+          existingRow.recipient &&
+            UUID_REGEX.test(existingRow.recipient) &&
+            pocketsBefore.some((p) => p.id === existingRow.recipient)
+        );
       if (existingRow.pocket_id && pocketsBefore.some((p) => p.id === existingRow.pocket_id)) {
         const pkt = pocketsBefore.find((p) => p.id === existingRow.pocket_id)!;
-        const delta =
-          existingRow.category === 'transfer' || existingRow.type === 'expense' ? amt : -amt;
+        const delta = wasInternalTransfer || existingRow.type === 'expense' ? amt : -amt;
         expected.set(pkt.id, Math.max(0, pkt.balance + delta));
       }
-      if (existingRow.category === 'transfer' && existingRow.recipient && UUID_REGEX.test(existingRow.recipient)) {
+      if (wasInternalTransfer && existingRow.recipient) {
         const dst = pocketsBefore.find((p) => p.id === existingRow.recipient);
         if (dst) {
           expected.set(dst.id, Math.max(0, dst.balance - amt));

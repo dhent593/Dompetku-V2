@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage, TranslationKey } from '@/context/LanguageContext';
-import { formatCurrency, formatTxDate, getTxPocketLabel, computeTxDateGroup } from '@/lib/utils';
+import { formatCurrency, formatTxDate, getTxPocketLabel, computeTxDateGroup, isInternalPocketTransfer } from '@/lib/utils';
 import { Transaction } from '@/types';
 
 export const TransactionsView: React.FC = () => {
@@ -334,14 +334,14 @@ export const TransactionsView: React.FC = () => {
 
                         <div
                           className={`text-sm font-bold tracking-tight ${
-                            tx.category === 'transfer'
+                            isInternalPocketTransfer(tx, pockets)
                               ? 'text-slate-600 dark:text-slate-300'
                               : tx.type === 'income'
                               ? 'text-[#10B981]'
                               : 'text-slate-900 dark:text-white'
                           }`}
                         >
-                          {tx.category === 'transfer'
+                          {isInternalPocketTransfer(tx, pockets)
                             ? formatCurrency(tx.amount)
                             : tx.type === 'income'
                             ? `+${formatCurrency(tx.amount)}`

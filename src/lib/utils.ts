@@ -123,12 +123,35 @@ export function computeTxDateGroup(dateStr: string): 'TODAY' | 'YESTERDAY' | 'EA
 }
 
 /**
+ * Checks whether a transaction represents an internal pocket-to-pocket fund transfer
+ * (as opposed to an external income/expense transaction categorized as Transfer Out/In).
+ */
+export function isInternalPocketTransfer(tx: Transaction, pockets: Pocket[] = []): boolean {
+  if (tx.category !== 'transfer') return false;
+  if (tx.recipient) {
+    const matchedRecipient = pockets.some(
+      (p) => p.id === tx.recipient || p.name.toLowerCase() === tx.recipient?.toLowerCase()
+    );
+    if (matchedRecipient) return true;
+  }
+  if (tx.title?.startsWith('Pindah Dana:') || tx.note?.startsWith('Pindah dana dari ')) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Resolves pocket label for a transaction (e.g. "Mandiri", "Mandiri → BRI")
  */
 export function getTxPocketLabel(tx: Transaction, pockets: Pocket[] = []): string {
-  if (tx.category === 'transfer') {
+  if (isInternalPocketTransfer(tx, pockets)) {
     const srcPocket = pockets.find((p) => p.id === tx.pocketId)?.name || tx.pocketName || 'Asal';
-    const dstPocket = pockets.find((p) => p.id === tx.recipient || p.name === tx.recipient)?.name || tx.recipient || 'Tujuan';
+    const parsedTitleDest = tx.title?.includes('→') ? tx.title.split('→')[1]?.trim() : undefined;
+    const dstPocket =
+      pockets.find((p) => p.id === tx.recipient || p.name.toLowerCase() === tx.recipient?.toLowerCase())?.name ||
+      parsedTitleDest ||
+      tx.recipient ||
+      'Tujuan';
     return `${srcPocket} → ${dstPocket}`;
   }
   const pocket = pockets.find((p) => p.id === tx.pocketId)?.name || tx.pocketName;

@@ -23,6 +23,7 @@ import {
   computeTxTimestamp,
   getCategoryIconName,
   getLocalDateString,
+  isInternalPocketTransfer,
 } from '@/lib/utils';
 import { dataService } from '@/lib/dataService';
 import { Transaction } from '@/types';
@@ -42,7 +43,6 @@ export const TransactionDetailModal: React.FC = () => {
   const [type, setType] = useState<'income' | 'expense'>('expense');
   const [category, setCategory] = useState<Transaction['category']>('shopping');
   const [editPocketId, setEditPocketId] = useState<string>('none');
-  const [editDestPocketId, setEditDestPocketId] = useState<string>('');
   const [date, setDate] = useState('');
   const [note, setNote] = useState('');
 
@@ -53,19 +53,11 @@ export const TransactionDetailModal: React.FC = () => {
       setType(selectedTransaction.type);
       setCategory(selectedTransaction.category);
 
-      const isTransfer = selectedTransaction.category === 'transfer';
-      const initialPocket = selectedTransaction.pocketId || (isTransfer && pockets.length > 0 ? pockets[0].id : 'none');
+      const isInternal = isInternalPocketTransfer(selectedTransaction, pockets);
+      const initialPocket =
+        selectedTransaction.pocketId || (isInternal && pockets.length > 0 ? pockets[0].id : 'none');
       setEditPocketId(initialPocket);
 
-      const transferInfo = isTransfer
-        ? dataService.resolveTransferPockets(selectedTransaction, pockets)
-        : { sourcePocket: undefined, destPocket: undefined };
-
-      const defaultDest = transferInfo.destPocket
-        ? transferInfo.destPocket.id
-        : pockets.find((p) => p.id !== initialPocket)?.id || '';
-
-      setEditDestPocketId(defaultDest);
       setDate(selectedTransaction.date || getLocalDateString());
       setNote(selectedTransaction.note || '');
       setIsEditing(false);
@@ -77,10 +69,9 @@ export const TransactionDetailModal: React.FC = () => {
   }, [selectedTransaction?.id]);
 
   const isOpen = selectedTransaction !== null;
-
-  const currentTransferInfo = selectedTransaction && selectedTransaction.category === 'transfer'
-    ? dataService.resolveTransferPockets(selectedTransaction, pockets)
-    : { sourcePocket: undefined, destPocket: undefined };
+  const isInternalTransfer = selectedTransaction
+    ? isInternalPocketTransfer(selectedTransaction, pockets)
+    : false;
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,30 +89,30 @@ export const TransactionDetailModal: React.FC = () => {
     }
 
     const updatedDate = date || selectedTransaction.date || getLocalDateString();
-    const isTransfer = category === 'transfer';
-    const nextType: Transaction['type'] = isTransfer ? 'expense' : type;
-    let finalTitle = title.trim();
+    const stayingInternalTransfer = isInternalTransfer && category === 'transfer';
+    const nextType: Transaction['type'] = stayingInternalTransfer ? 'expense' : type;
+    const finalTitle = title.trim();
 
-    if (isTransfer) {
-      if (pockets.length < 2) {
-        setEditError(language === 'id' ? 'Minimal butuh 2 kantong untuk transaksi transfer.' : 'At least 2 pockets are required for transfers.');
-        return;
-      }
+    let preservedRecipient: string | undefined = undefined;
+    if (stayingInternalTransfer) {
+      const existingTransferInfo = dataService.resolveTransferPockets(selectedTransaction, pockets);
+      const dstId = existingTransferInfo.destPocket?.id || selectedTransaction.recipient;
       const srcId = editPocketId === 'none' ? pockets[0]?.id : editPocketId;
-      const dstId = editDestPocketId || pockets.find((p) => p.id !== srcId)?.id;
       if (!srcId || !dstId || srcId === dstId) {
-        setEditError(language === 'id' ? 'Kantong asal dan tujuan harus berbeda.' : 'Source and destination pockets must differ.');
+        setEditError(
+          language === 'id'
+            ? 'Kantong yang digunakan tidak boleh sama dengan kantong penerima pindah dana.'
+            : 'Pocket used cannot be the same as the receiving pocket of this fund move.'
+        );
         return;
       }
-      const src = pockets.find((p) => p.id === srcId);
-      const dst = pockets.find((p) => p.id === dstId);
-      if (src && dst && (!title || title.startsWith('Pindah Dana'))) {
-        finalTitle = `Pindah Dana: ${src.name} → ${dst.name}`;
-      }
+      preservedRecipient = dstId;
     }
 
-    const resolvedPocketId = isTransfer
-      ? (editPocketId === 'none' ? pockets[0]?.id : editPocketId)
+    const resolvedPocketId = stayingInternalTransfer
+      ? editPocketId === 'none'
+        ? pockets[0]?.id
+        : editPocketId
       : editPocketId || 'none';
 
     const updates: Partial<Omit<Transaction, 'id'>> = {
@@ -130,7 +121,7 @@ export const TransactionDetailModal: React.FC = () => {
       type: nextType,
       category,
       pocketId: resolvedPocketId,
-      recipient: isTransfer ? editDestPocketId : undefined,
+      recipient: preservedRecipient,
       date: updatedDate,
       dateGroup: computeTxDateGroup(updatedDate),
       timestamp:
@@ -231,14 +222,14 @@ export const TransactionDetailModal: React.FC = () => {
                   </span>
                   <div
                     className={`text-2xl font-black mt-1 tracking-tight ${
-                      selectedTransaction.category === 'transfer'
+                      isInternalTransfer
                         ? 'text-slate-800 dark:text-slate-100'
                         : selectedTransaction.type === 'income'
                         ? 'text-[#10B981]'
                         : 'text-slate-900 dark:text-white'
                     }`}
                   >
-                    {selectedTransaction.category === 'transfer'
+                    {isInternalTransfer
                       ? formatCurrency(selectedTransaction.amount)
                       : selectedTransaction.type === 'income'
                       ? `+${formatCurrency(selectedTransaction.amount)}`
@@ -261,53 +252,34 @@ export const TransactionDetailModal: React.FC = () => {
                     </span>
                   </div>
 
-                  {selectedTransaction.category === 'transfer' ? (
-                    <>
-                      <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-[#1C2233]/60">
-                        <span className="text-slate-500 dark:text-[#7B88A6] flex items-center space-x-2">
-                          <Wallet className="w-3.5 h-3.5" />
-                          <span>{language === 'id' ? 'Kantong Asal' : 'Source Pocket'}</span>
-                        </span>
-                        <span className="font-semibold text-slate-800 dark:text-white">
-                          Kantong {currentTransferInfo.sourcePocket?.name || selectedTransaction.pocketName || 'Asal'}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-[#1C2233]/60">
-                        <span className="text-slate-500 dark:text-[#7B88A6] flex items-center space-x-2">
-                          <Wallet className="w-3.5 h-3.5" />
-                          <span>{language === 'id' ? 'Kantong Tujuan' : 'Destination Pocket'}</span>
-                        </span>
-                        <span className="font-semibold text-slate-800 dark:text-white">
-                          Kantong {currentTransferInfo.destPocket?.name || 'Tujuan'}
-                        </span>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-[#1C2233]/60">
-                      <span className="text-slate-500 dark:text-[#7B88A6] flex items-center space-x-2">
-                        <Wallet className="w-3.5 h-3.5" />
-                        <span>
-                          {selectedTransaction.type === 'income'
-                            ? language === 'id'
-                              ? 'Kantong Tujuan'
-                              : 'Target Pocket'
-                            : language === 'id'
-                            ? 'Kantong Digunakan'
-                            : 'Pocket Used'}
-                        </span>
+                  <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-[#1C2233]/60">
+                    <span className="text-slate-500 dark:text-[#7B88A6] flex items-center space-x-2">
+                      <Wallet className="w-3.5 h-3.5" />
+                      <span>
+                        {isInternalTransfer
+                          ? language === 'id'
+                            ? 'Kantong Asal'
+                            : 'Source Pocket'
+                          : language === 'id'
+                          ? 'Kantong Digunakan'
+                          : 'Pocket Used'}
                       </span>
-                      <span className="font-semibold text-slate-800 dark:text-white">
-                        {selectedTransaction.pocketName
-                          ? `Kantong ${selectedTransaction.pocketName}`
-                          : pockets.find((p) => p.id === selectedTransaction.pocketId)?.name
-                          ? `Kantong ${pockets.find((p) => p.id === selectedTransaction.pocketId)?.name}`
-                          : pockets[0]
-                          ? `Kantong ${pockets[0].name}`
-                          : 'Kantong'}
-                      </span>
-                    </div>
-                  )}
+                    </span>
+                    <span className="font-semibold text-slate-800 dark:text-white">
+                      {(() => {
+                        const pocketName =
+                          pockets.find((p) => p.id === selectedTransaction.pocketId)?.name ||
+                          selectedTransaction.pocketName;
+                        if (pocketName && pocketName !== 'Pembayaran Manual') {
+                          return `Kantong ${pocketName}`;
+                        }
+                        if (pocketName === 'Pembayaran Manual') {
+                          return pocketName;
+                        }
+                        return language === 'id' ? 'Pembayaran Manual' : 'Manual Payment';
+                      })()}
+                    </span>
+                  </div>
 
                   {selectedTransaction.note && (
                     <div className="flex flex-col p-3 rounded-xl bg-slate-50 dark:bg-[#1C2233]/60 space-y-1">
@@ -378,7 +350,7 @@ export const TransactionDetailModal: React.FC = () => {
             ) : (
               /* Edit Form */
               <form onSubmit={handleSaveEdit} className="flex flex-col space-y-3 pt-4">
-                {category !== 'transfer' && (
+                {!(isInternalTransfer && category === 'transfer') && (
                   <div>
                     <label className="text-[11px] text-slate-700 dark:text-[#7B88A6] font-medium block mb-1.5">
                       {language === 'id' ? 'Tipe Transaksi' : 'Transaction Type'}
@@ -450,14 +422,6 @@ export const TransactionDetailModal: React.FC = () => {
                       const nextCat = val as Transaction['category'];
                       setCategory(nextCat);
                       setEditError(null);
-                      if (nextCat === 'transfer' && pockets.length >= 2) {
-                        const validSrc = editPocketId && editPocketId !== 'none' ? editPocketId : pockets[0].id;
-                        setEditPocketId(validSrc);
-                        if (!editDestPocketId || editDestPocketId === validSrc) {
-                          const other = pockets.find((p) => p.id !== validSrc);
-                          if (other) setEditDestPocketId(other.id);
-                        }
-                      }
                     }}
                     options={categories.map((c) => ({
                       value: c.id,
@@ -483,92 +447,38 @@ export const TransactionDetailModal: React.FC = () => {
                   />
                 </div>
 
-                {category === 'transfer' ? (
-                  <>
-                    <div>
-                      <label className="text-[11px] text-slate-700 dark:text-[#7B88A6] font-medium block mb-1">
-                        {language === 'id' ? 'Kantong Asal' : 'Source Pocket'}
-                      </label>
-                      <CustomDropdown
-                        value={editPocketId === 'none' ? (pockets[0]?.id || '') : editPocketId}
-                        onChange={(newSource) => {
-                          setEditPocketId(newSource);
-                          setEditError(null);
-                          if (editDestPocketId === newSource) {
-                            const other = pockets.find((p) => p.id !== newSource);
-                            if (other) setEditDestPocketId(other.id);
-                          }
-                        }}
-                        options={pockets.map((pkt) => ({
-                          value: pkt.id,
-                          label: `Kantong ${pkt.name}`,
-                          badge: `Saldo: ${formatCurrency(pkt.balance)}`,
-                        }))}
-                        placeholder={language === 'id' ? 'Pilih Kantong Asal' : 'Select Source Pocket'}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-[11px] text-slate-700 dark:text-[#7B88A6] font-medium block mb-1">
-                        {language === 'id' ? 'Kantong Tujuan' : 'Destination Pocket'}
-                      </label>
-                      <CustomDropdown
-                        value={editDestPocketId}
-                        onChange={(val) => {
-                          setEditDestPocketId(val);
-                          setEditError(null);
-                        }}
-                        options={pockets
-                          .filter((p) => p.id !== (editPocketId === 'none' ? pockets[0]?.id : editPocketId))
-                          .map((pkt) => ({
+                <div>
+                  <label className="text-[11px] text-slate-700 dark:text-[#7B88A6] font-medium block mb-1">
+                    {language === 'id' ? 'Kantong Digunakan' : 'Pocket Used'}
+                  </label>
+                  <CustomDropdown
+                    value={editPocketId}
+                    onChange={(val) => {
+                      setEditPocketId(val);
+                      setEditError(null);
+                    }}
+                    options={
+                      isInternalTransfer && category === 'transfer'
+                        ? pockets.map((pkt) => ({
                             value: pkt.id,
                             label: `Kantong ${pkt.name}`,
                             badge: `Saldo: ${formatCurrency(pkt.balance)}`,
-                          }))}
-                        placeholder={language === 'id' ? 'Pilih Kantong Tujuan' : 'Select Destination Pocket'}
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <div>
-                    <label className="text-[11px] text-slate-700 dark:text-[#7B88A6] font-medium block mb-1">
-                      {type === 'income'
-                        ? language === 'id'
-                          ? 'Kantong Tujuan'
-                          : 'Target Pocket'
-                        : language === 'id'
-                        ? 'Kantong Digunakan'
-                        : 'Pocket Used'}
-                    </label>
-                    <CustomDropdown
-                      value={editPocketId}
-                      onChange={(val) => {
-                        setEditPocketId(val);
-                        setEditError(null);
-                      }}
-                      options={[
-                        {
-                          value: 'none',
-                          label: language === 'id' ? 'Pembayaran Manual / Tanpa Kantong' : 'Manual / No Pocket',
-                        },
-                        ...pockets.map((pkt) => ({
-                          value: pkt.id,
-                          label: `Kantong ${pkt.name}`,
-                          badge: `Saldo: ${formatCurrency(pkt.balance)}`,
-                        })),
-                      ]}
-                      placeholder={
-                        type === 'income'
-                          ? language === 'id'
-                            ? 'Kantong Tujuan'
-                            : 'Target Pocket'
-                          : language === 'id'
-                          ? 'Kantong Digunakan'
-                          : 'Pocket Used'
-                      }
-                    />
-                  </div>
-                )}
+                          }))
+                        : [
+                            {
+                              value: 'none',
+                              label: language === 'id' ? 'Pembayaran Manual / Tanpa Kantong' : 'Manual / No Pocket',
+                            },
+                            ...pockets.map((pkt) => ({
+                              value: pkt.id,
+                              label: `Kantong ${pkt.name}`,
+                              badge: `Saldo: ${formatCurrency(pkt.balance)}`,
+                            })),
+                          ]
+                    }
+                    placeholder={language === 'id' ? 'Kantong Digunakan' : 'Pocket Used'}
+                  />
+                </div>
 
                 <div>
                   <label className="text-[11px] text-slate-700 dark:text-[#7B88A6] font-medium block mb-1">

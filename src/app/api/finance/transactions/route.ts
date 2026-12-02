@@ -28,17 +28,20 @@ export async function POST(req: NextRequest) {
     const validRecipientId =
       tx.category === 'transfer' && tx.recipient && UUID_REGEX.test(tx.recipient)
         ? tx.recipient
-        : tx.recipient || null;
+        : null;
+    const isInternalTransfer =
+      tx.category === 'transfer' &&
+      Boolean(validRecipientId && pocketsBefore.some((p) => p.id === validRecipientId));
 
     const expected = new Map<string, number>();
     if (validPocketId) {
       const src = pocketsBefore.find((p) => p.id === validPocketId);
       if (src) {
-        const delta = tx.category === 'transfer' || tx.type === 'expense' ? -amount : amount;
+        const delta = isInternalTransfer || tx.type === 'expense' ? -amount : amount;
         expected.set(src.id, Math.max(0, src.balance + delta));
       }
     }
-    if (tx.category === 'transfer' && validRecipientId && UUID_REGEX.test(validRecipientId)) {
+    if (isInternalTransfer && validRecipientId) {
       const dst = pocketsBefore.find((p) => p.id === validRecipientId);
       if (dst) {
         expected.set(dst.id, dst.balance + amount);
@@ -52,14 +55,14 @@ export async function POST(req: NextRequest) {
         title: String(tx.title),
         category: tx.category,
         amount,
-        type: tx.category === 'transfer' ? 'expense' : tx.type,
+        type: isInternalTransfer ? 'expense' : tx.type,
         date: tx.date,
         date_group: tx.dateGroup,
         time: tx.time,
         timestamp: tx.timestamp,
         icon_name: tx.iconName,
         card_number: tx.cardNumber,
-        recipient: validRecipientId,
+        recipient: isInternalTransfer ? validRecipientId : (tx.recipient || null),
         note: tx.note,
         pocket_id: validPocketId,
         pocket_name: tx.pocketName,

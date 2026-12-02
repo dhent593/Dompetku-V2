@@ -216,7 +216,7 @@ export class SupabaseService {
 
   static async updateTransaction(
     id: string,
-    updates: Partial<Omit<Transaction, 'id'>>
+    updates: Partial<Omit<Transaction, 'id' | 'recipient'>> & { recipient?: string | null }
   ): Promise<{ transaction: Transaction; pockets: Pocket[] } | null> {
     try {
       return await apiFetch(`/api/finance/transactions/${encodeURIComponent(id)}`, {

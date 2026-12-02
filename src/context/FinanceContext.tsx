@@ -433,7 +433,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           iconName: updated.iconName,
           pocketId: serverPocketId,
           pocketName: updated.pocketName,
-          recipient: serverRecipientId,
+          recipient: serverRecipientId ?? null,
           note: updated.note,
         });
         if (res?.pockets) {

@@ -27,7 +27,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatCurrency, formatTxDate, getTxPocketLabel } from '@/lib/utils';
+import { formatCurrency, formatTxDate, getTxPocketLabel, isInternalPocketTransfer } from '@/lib/utils';
 import { Transaction, Pocket } from '@/types';
 
 const renderPocketIcon = (name: string) => {
@@ -253,11 +253,11 @@ export const HomeView: React.FC = () => {
   );
 
   const thisMonthIncome = thisMonthTransactions
-    .filter((tx) => tx.type === 'income' && tx.category !== 'transfer')
+    .filter((tx) => tx.type === 'income' && !isInternalPocketTransfer(tx, pockets))
     .reduce((sum, tx) => sum + tx.amount, 0);
 
   const thisMonthExpense = thisMonthTransactions
-    .filter((tx) => tx.type === 'expense' && tx.category !== 'transfer')
+    .filter((tx) => tx.type === 'expense' && !isInternalPocketTransfer(tx, pockets))
     .reduce((sum, tx) => sum + tx.amount, 0);
 
   const availablePocketBalance = pockets
@@ -534,14 +534,14 @@ export const HomeView: React.FC = () => {
 
               <div
                 className={`text-sm font-bold tracking-tight ${
-                  tx.category === 'transfer'
+                  isInternalPocketTransfer(tx, pockets)
                     ? 'text-slate-600 dark:text-slate-300'
                     : tx.type === 'income'
                     ? 'text-[#10B981]'
                     : 'text-slate-900 dark:text-white'
                 }`}
               >
-                {tx.category === 'transfer'
+                {isInternalPocketTransfer(tx, pockets)
                   ? formatCurrency(tx.amount)
                   : tx.type === 'income'
                   ? `+${formatCurrency(tx.amount)}`

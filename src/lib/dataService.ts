@@ -1,6 +1,6 @@
 import { Transaction, UserProfile, CategorySummary, PaymentCard, Pocket, DebtItem, AssetItem, CategoryBudget, NoteItem, WishlistItem } from '@/types';
 import { INITIAL_USER, INITIAL_TRANSACTIONS, INITIAL_CARDS, INITIAL_POCKETS, INITIAL_DEBTS, INITIAL_ASSETS, INITIAL_BUDGETS, INITIAL_NOTES, INITIAL_WISHLISTS } from './dummyData';
-import { computeTxDateGroup, computeTxTimestamp, getCategoryIconName, getLocalDateString } from './utils';
+import { computeTxDateGroup, computeTxTimestamp, getCategoryIconName, getLocalDateString, isInternalPocketTransfer } from './utils';
 
 export const STARTER_POCKETS: Pocket[] = [];
 
@@ -259,8 +259,8 @@ class DataService {
       destPocket = pockets.find((p) => p.id === tx.recipient || p.name.toLowerCase() === tx.recipient?.toLowerCase());
     }
 
-    // 2. Fallback: Parse target pocket name from title (e.g. "Pindah Dana: Mandiri → BRI" or "->")
-    if (!destPocket && tx.title) {
+    // 2. Fallback: Parse target pocket name ONLY when title explicitly indicates Pindah Dana
+    if (!destPocket && tx.title?.startsWith('Pindah Dana')) {
       let destName: string | undefined;
       if (tx.title.includes('→')) {
         destName = tx.title.split('→')[1]?.trim();
@@ -275,7 +275,7 @@ class DataService {
     }
 
     // 3. Fallback: Parse from note (e.g. "Pindah dana dari Mandiri ke BRI")
-    if (!destPocket && tx.note) {
+    if (!destPocket && tx.note?.startsWith('Pindah dana dari ')) {
       const match = tx.note.match(/ke\s+([^,]+)$/i);
       if (match && match[1]) {
         const destName = match[1].trim();
@@ -301,9 +301,10 @@ class DataService {
     pockets: Pocket[]
   ): { valid: boolean; error?: string; updatedTx: Transaction; nextPockets: Pocket[] } {
     const nextPockets = pockets.map((p) => ({ ...p }));
+    const wasInternalTransfer = isInternalPocketTransfer(existing, nextPockets);
 
     // 1. Revert existing transaction cleanly using exact arithmetic (no premature clamping)
-    if (existing.category === 'transfer') {
+    if (wasInternalTransfer) {
       const { sourcePocket: oldSource, destPocket: oldDest } = this.resolveTransferPockets(existing, nextPockets);
       if (oldSource) {
         oldSource.balance += existing.amount;
@@ -325,12 +326,20 @@ class DataService {
     // 2. Build updated transaction payload
     const nextDate = updates.date !== undefined ? updates.date : existing.date;
     const nextCategory = updates.category !== undefined ? updates.category : existing.category;
-    const nextType: Transaction['type'] =
-      nextCategory === 'transfer'
-        ? 'expense'
-        : updates.type !== undefined
-        ? updates.type
-        : existing.type;
+    const candidateRecipient = 'recipient' in updates ? updates.recipient : existing.recipient;
+    const hasDestPocketMatch = Boolean(
+      candidateRecipient &&
+        nextPockets.some((p) => p.id === candidateRecipient || p.name.toLowerCase() === candidateRecipient.toLowerCase())
+    );
+    const willBeInternalTransfer =
+      nextCategory === 'transfer' &&
+      (hasDestPocketMatch || (wasInternalTransfer && !('recipient' in updates)));
+
+    const nextType: Transaction['type'] = willBeInternalTransfer
+      ? 'expense'
+      : updates.type !== undefined
+      ? updates.type
+      : existing.type;
 
     const updatedTx: Transaction = {
       ...existing,
@@ -357,13 +366,14 @@ class DataService {
       };
     }
 
-    // 3. Apply updated transaction cleanly (supports transfer <-> non-transfer conversion)
-    if (updatedTx.category === 'transfer') {
+    // 3. Apply updated transaction cleanly (distinguishes internal pocket moves vs external transfer expenses/incomes)
+    if (willBeInternalTransfer) {
       const newSourceId = 'pocketId' in updates ? updates.pocketId : existing.pocketId;
-      const newDestId = 'recipient' in updates ? updates.recipient : existing.recipient;
+      const resolvedOld = this.resolveTransferPockets(existing, nextPockets);
+      const newDestId = candidateRecipient || resolvedOld.destPocket?.id;
 
       const newSource = nextPockets.find((p) => p.id === newSourceId);
-      const newDest = nextPockets.find((p) => p.id === newDestId);
+      const newDest = nextPockets.find((p) => p.id === newDestId || p.name.toLowerCase() === newDestId?.toLowerCase());
 
       if (!newSource || !newDest) {
         return {
@@ -483,7 +493,7 @@ class DataService {
 
     // Revert balance on pockets
     const pockets = this.getPockets();
-    if (target.category === 'transfer') {
+    if (isInternalPocketTransfer(target, pockets)) {
       // Bidirectional reversal for internal pocket transfers
       const { sourcePocket, destPocket } = this.resolveTransferPockets(target, pockets);
       if (sourcePocket) {

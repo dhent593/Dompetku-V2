@@ -13,7 +13,7 @@ import {
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency, isInternalPocketTransfer } from '@/lib/utils';
 
 // Curated solid color presets
 const SOLID_PRESETS = [
@@ -109,7 +109,7 @@ export const CustomizeCardModal: React.FC = () => {
     .filter(
       (t) =>
         t.type === 'income' &&
-        t.category !== 'transfer' &&
+        !isInternalPocketTransfer(t, pockets) &&
         Boolean(t.date?.startsWith(currentMonthStr))
     )
     .reduce((sum, t) => sum + t.amount, 0);
@@ -118,7 +118,7 @@ export const CustomizeCardModal: React.FC = () => {
     .filter(
       (t) =>
         t.type === 'expense' &&
-        t.category !== 'transfer' &&
+        !isInternalPocketTransfer(t, pockets) &&
         Boolean(t.date?.startsWith(currentMonthStr))
     )
     .reduce((sum, t) => sum + t.amount, 0);
