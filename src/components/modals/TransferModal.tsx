@@ -102,7 +102,7 @@ export const TransferModal: React.FC = () => {
                 <CheckCircle2 className="w-16 h-16 text-[#10B981] mb-3" />
                 <h4 className="text-lg font-bold text-slate-900 dark:text-white">{t('transfer_success')}</h4>
                 <p className="text-xs text-slate-500 dark:text-[#7B88A6] mt-1">
-                  {t('transfer_amount_sent')} {formatCurrency(parseFloat(amount))} {t('to_recipient')} {recipient}
+                  {t('transfer_amount_sent')} {formatCurrency(parseNumberInput(amount))} {t('to_recipient')} {recipient}
                 </p>
               </motion.div>
             ) : (

@@ -62,10 +62,10 @@ export const TransactionsView: React.FC = () => {
         ) {
           return <ArrowRightLeft className="w-5 h-5 text-slate-700 dark:text-white/90 stroke-[2]" />;
         }
-        if (tx.type === 'income' || tx.iconName === 'ArrowDownLeft') {
+        if (tx.type === 'income') {
           return <ArrowDownLeft className="w-5 h-5 text-slate-700 dark:text-white/90 stroke-[2]" />;
         }
-        if (tx.type === 'expense' || tx.iconName === 'ArrowUpRight') {
+        if (tx.type === 'expense') {
           return <ArrowUpRight className="w-5 h-5 text-slate-700 dark:text-white/90 stroke-[2]" />;
         }
         return <CreditCard className="w-5 h-5 text-slate-700 dark:text-white/90 stroke-[2]" />;

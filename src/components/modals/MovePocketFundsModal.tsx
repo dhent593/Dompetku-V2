@@ -13,7 +13,7 @@ import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { CustomDropdown } from '@/components/common/CustomDropdown';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
-import { formatCurrency, formatNumberInput, parseNumberInput } from '@/lib/utils';
+import { formatCurrency, formatNumberInput, parseNumberInput, getLocalDateString } from '@/lib/utils';
 
 export const MovePocketFundsModal: React.FC = () => {
   const { activeModal, setActiveModal, pockets, transferBetweenPockets } = useFinance();
@@ -24,7 +24,7 @@ export const MovePocketFundsModal: React.FC = () => {
   const [sourcePocketId, setSourcePocketId] = useState<string>('');
   const [destPocketId, setDestPocketId] = useState<string>('');
   const [amount, setAmount] = useState('');
-  const [date, setDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState<string>(() => getLocalDateString());
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
@@ -37,7 +37,7 @@ export const MovePocketFundsModal: React.FC = () => {
       setSourcePocketId(p1);
       setDestPocketId(p2);
       setAmount('');
-      setDate(new Date().toISOString().split('T')[0]);
+      setDate(getLocalDateString());
       setNote('');
       setError(null);
       setFeedbackMsg(null);

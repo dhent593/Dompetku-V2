@@ -10,7 +10,7 @@ import {
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { CustomDropdown } from '@/components/common/CustomDropdown';
-import { formatCurrency, formatNumberInput, parseNumberInput } from '@/lib/utils';
+import { formatCurrency, formatNumberInput, parseNumberInput, getLocalDateString } from '@/lib/utils';
 import { Transaction } from '@/types';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
 
@@ -23,7 +23,7 @@ export const AddTransactionModal: React.FC = () => {
   const [type, setType] = useState<'income' | 'expense'>('expense');
   const [category, setCategory] = useState<Transaction['category']>('food');
   const [selectedPocketId, setSelectedPocketId] = useState<string>('');
-  const [date, setDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState<string>(() => getLocalDateString());
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -45,7 +45,7 @@ export const AddTransactionModal: React.FC = () => {
       setError(null);
     }
     // Always default to today on open
-    setDate(new Date().toISOString().split('T')[0]);
+    setDate(getLocalDateString());
   }, [activeModal, pockets]);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -91,13 +91,13 @@ export const AddTransactionModal: React.FC = () => {
       category,
       note: note.trim(),
       pocketId: selectedPocketId,
-      date: date || new Date().toISOString().split('T')[0],
+      date: date || getLocalDateString(),
     });
 
     setActiveModal(null);
     setTitle('');
     setAmount('');
-    setDate(new Date().toISOString().split('T')[0]);
+    setDate(getLocalDateString());
     setNote('');
     setError(null);
   };

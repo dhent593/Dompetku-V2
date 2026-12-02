@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, User, Check } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
@@ -13,14 +13,21 @@ export const EditProfileModal: React.FC = () => {
   const { activeModal, setActiveModal } = useFinance();
   const { t } = useLanguage();
   const [name, setName] = useState(user.name);
-  const [email, setEmail] = useState(user.email);
   const [saved, setSaved] = useState(false);
 
   const isOpen = activeModal === 'editProfile';
 
+  useEffect(() => {
+    if (isOpen) {
+      setName(user.name);
+      setSaved(false);
+    }
+  }, [isOpen, user.name]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    updateUser({ name: name.trim(), email: email.trim() });
+    if (!name.trim()) return;
+    updateUser({ name: name.trim() });
     setSaved(true);
     setTimeout(() => {
       setSaved(false);
@@ -94,10 +101,10 @@ export const EditProfileModal: React.FC = () => {
                   </label>
                   <input
                     type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full bg-slate-50 dark:bg-[#1C2233] border border-slate-200 dark:border-[#273047] rounded-xl px-3.5 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#635BFF] focus:bg-white transition-colors"
-                    required
+                    value={user.email}
+                    disabled
+                    readOnly
+                    className="w-full bg-slate-100 dark:bg-[#181E2E] border border-slate-200 dark:border-[#273047] rounded-xl px-3.5 py-2.5 text-xs text-slate-500 dark:text-[#7B88A6] cursor-not-allowed"
                   />
                 </div>
 

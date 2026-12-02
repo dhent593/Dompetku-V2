@@ -22,7 +22,7 @@ export const LockScreen: React.FC = () => {
   const { t, language } = useLanguage();
 
   const isDemo = user.email === 'smith@example.com';
-  const hasPin = isDemo || Boolean(user.pinCreated === true && user.mPinHash && user.mPinHash.trim().length === 4);
+  const hasPin = isDemo || Boolean(user.pinCreated === true);
 
   if (!isLocked || !hasPin) return null;
   const isLockedOut = pinLockoutRemaining > 0;

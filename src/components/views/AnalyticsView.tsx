@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatCurrency, getTxPocketLabel } from '@/lib/utils';
+import { formatCurrency, formatTxDate, getTxPocketLabel } from '@/lib/utils';
 import { TimeFilter, AnalyticType, Transaction } from '@/types';
 
 // Helper for smooth Catmull-Rom to Cubic Bezier curve conversion
@@ -279,30 +279,12 @@ export const AnalyticsView: React.FC = () => {
 
   const totalFilteredAmount = displayedCategories.reduce((sum, c) => sum + c.amount, 0);
 
-  // Helper to format transaction date
-  const formatTxDate = (dateStr: string) => {
-    if (!dateStr) return '';
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString(language === 'id' ? 'id-ID' : 'en-US', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    });
-  };
-
-  // Helper to get transactions belonging to a category
+  // Helper to get transactions belonging to a category in selected period
   const getCategoryTransactions = (cat: string) => {
-    const currentMonthMatches = selectedPeriodTx.filter(
+    return selectedPeriodTx.filter(
       (tx) =>
         tx.category === cat &&
-        (activeType === 'expenses' ? tx.type === 'expense' : tx.type === 'income')
-    );
-    if (currentMonthMatches.length > 0) return currentMonthMatches;
-
-    return transactions.filter(
-      (tx) =>
-        tx.category === cat &&
+        tx.category !== 'transfer' &&
         (activeType === 'expenses' ? tx.type === 'expense' : tx.type === 'income')
     );
   };
@@ -879,7 +861,7 @@ export const AnalyticsView: React.FC = () => {
                                           {tx.title}
                                         </span>
                                         <div className="flex items-center space-x-1.5 text-[10px] text-slate-500 dark:text-[#7B88A6] mt-0.5">
-                                          <span>{formatTxDate(tx.date)}</span>
+                                          <span>{formatTxDate(tx.date, language)}</span>
                                           {getTxPocketLabel(tx, pockets) && (
                                             <>
                                               <span>•</span>

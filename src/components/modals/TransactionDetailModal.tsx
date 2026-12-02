@@ -14,7 +14,16 @@ import {
 } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatCurrency, formatNumberInput, parseNumberInput, formatTxDateTime, computeTxDateGroup } from '@/lib/utils';
+import {
+  formatCurrency,
+  formatNumberInput,
+  parseNumberInput,
+  formatTxDateTime,
+  computeTxDateGroup,
+  computeTxTimestamp,
+  getCategoryIconName,
+  getLocalDateString,
+} from '@/lib/utils';
 import { dataService } from '@/lib/dataService';
 import { Transaction } from '@/types';
 import { CustomDropdown } from '@/components/common/CustomDropdown';
@@ -25,13 +34,14 @@ export const TransactionDetailModal: React.FC = () => {
   const { t, language } = useLanguage();
   const [isEditing, setIsEditing] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Form states
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [type, setType] = useState<'income' | 'expense'>('expense');
   const [category, setCategory] = useState<Transaction['category']>('shopping');
-  const [editPocketId, setEditPocketId] = useState<string>('main');
+  const [editPocketId, setEditPocketId] = useState<string>('none');
   const [editDestPocketId, setEditDestPocketId] = useState<string>('');
   const [date, setDate] = useState('');
   const [note, setNote] = useState('');
@@ -42,23 +52,29 @@ export const TransactionDetailModal: React.FC = () => {
       setAmount(formatNumberInput(selectedTransaction.amount));
       setType(selectedTransaction.type);
       setCategory(selectedTransaction.category);
-      setEditPocketId(selectedTransaction.pocketId || (pockets.length > 0 ? pockets[0].id : ''));
 
-      const transferInfo = selectedTransaction.category === 'transfer'
+      const isTransfer = selectedTransaction.category === 'transfer';
+      const initialPocket = selectedTransaction.pocketId || (isTransfer && pockets.length > 0 ? pockets[0].id : 'none');
+      setEditPocketId(initialPocket);
+
+      const transferInfo = isTransfer
         ? dataService.resolveTransferPockets(selectedTransaction, pockets)
         : { sourcePocket: undefined, destPocket: undefined };
 
       const defaultDest = transferInfo.destPocket
         ? transferInfo.destPocket.id
-        : pockets.find((p) => p.id !== selectedTransaction.pocketId)?.id || '';
+        : pockets.find((p) => p.id !== initialPocket)?.id || '';
 
       setEditDestPocketId(defaultDest);
-      setDate(selectedTransaction.date || new Date().toISOString().split('T')[0]);
+      setDate(selectedTransaction.date || getLocalDateString());
       setNote(selectedTransaction.note || '');
       setIsEditing(false);
       setShowDeleteConfirm(false);
+      setEditError(null);
     }
-  }, [selectedTransaction, pockets]);
+    // Only reset form when switching to a different transaction
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTransaction?.id]);
 
   const isOpen = selectedTransaction !== null;
 
@@ -69,34 +85,76 @@ export const TransactionDetailModal: React.FC = () => {
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTransaction) return;
-    const num = parseNumberInput(amount);
-    if (!title.trim() || isNaN(num) || num <= 0) return;
+    setEditError(null);
 
-    const updatedDate = date || selectedTransaction.date || new Date().toISOString().split('T')[0];
+    const num = parseNumberInput(amount);
+    if (!title.trim()) {
+      setEditError(language === 'id' ? 'Judul transaksi wajib diisi.' : 'Transaction title is required.');
+      return;
+    }
+    if (isNaN(num) || num <= 0) {
+      setEditError(language === 'id' ? 'Nominal transaksi harus lebih dari 0.' : 'Amount must be greater than 0.');
+      return;
+    }
+
+    const updatedDate = date || selectedTransaction.date || getLocalDateString();
     const isTransfer = category === 'transfer';
+    const nextType: Transaction['type'] = isTransfer ? 'expense' : type;
     let finalTitle = title.trim();
 
     if (isTransfer) {
-      const src = pockets.find((p) => p.id === editPocketId);
-      const dst = pockets.find((p) => p.id === editDestPocketId);
+      if (pockets.length < 2) {
+        setEditError(language === 'id' ? 'Minimal butuh 2 kantong untuk transaksi transfer.' : 'At least 2 pockets are required for transfers.');
+        return;
+      }
+      const srcId = editPocketId === 'none' ? pockets[0]?.id : editPocketId;
+      const dstId = editDestPocketId || pockets.find((p) => p.id !== srcId)?.id;
+      if (!srcId || !dstId || srcId === dstId) {
+        setEditError(language === 'id' ? 'Kantong asal dan tujuan harus berbeda.' : 'Source and destination pockets must differ.');
+        return;
+      }
+      const src = pockets.find((p) => p.id === srcId);
+      const dst = pockets.find((p) => p.id === dstId);
       if (src && dst && (!title || title.startsWith('Pindah Dana'))) {
         finalTitle = `Pindah Dana: ${src.name} → ${dst.name}`;
       }
     }
 
-    updateTransaction(selectedTransaction.id, {
+    const resolvedPocketId = isTransfer
+      ? (editPocketId === 'none' ? pockets[0]?.id : editPocketId)
+      : editPocketId || 'none';
+
+    const updates: Partial<Omit<Transaction, 'id'>> = {
       title: finalTitle,
       amount: num,
-      type: isTransfer ? 'expense' : type,
+      type: nextType,
       category,
-      pocketId: editPocketId || (pockets.length > 0 ? pockets[0].id : undefined),
+      pocketId: resolvedPocketId,
       recipient: isTransfer ? editDestPocketId : undefined,
       date: updatedDate,
       dateGroup: computeTxDateGroup(updatedDate),
+      timestamp:
+        updatedDate !== selectedTransaction.date
+          ? computeTxTimestamp(updatedDate, selectedTransaction.timestamp)
+          : selectedTransaction.timestamp,
+      iconName: getCategoryIconName(category, nextType),
       note: note.trim(),
-    });
+    };
+
+    const validation = dataService.validateTransactionUpdate(selectedTransaction.id, updates);
+    if (!validation.valid) {
+      setEditError(validation.error || (language === 'id' ? 'Perubahan transaksi tidak valid.' : 'Invalid transaction update.'));
+      return;
+    }
+
+    const updated = updateTransaction(selectedTransaction.id, updates);
+    if (!updated) {
+      setEditError(language === 'id' ? 'Gagal menyimpan perubahan transaksi.' : 'Failed to save transaction update.');
+      return;
+    }
 
     setIsEditing(false);
+    setEditError(null);
     setSelectedTransaction(null);
   };
 
@@ -373,7 +431,10 @@ export const TransactionDetailModal: React.FC = () => {
                     type="text"
                     inputMode="numeric"
                     value={amount}
-                    onChange={(e) => setAmount(formatNumberInput(e.target.value))}
+                    onChange={(e) => {
+                      setAmount(formatNumberInput(e.target.value));
+                      setEditError(null);
+                    }}
                     className="w-full bg-slate-50 dark:bg-[#1C2233] border border-slate-200 dark:border-[#273047] rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-[#635BFF] transition-colors"
                     required
                   />
@@ -385,7 +446,19 @@ export const TransactionDetailModal: React.FC = () => {
                   </label>
                   <CustomDropdown
                     value={category}
-                    onChange={(val) => setCategory(val as Transaction['category'])}
+                    onChange={(val) => {
+                      const nextCat = val as Transaction['category'];
+                      setCategory(nextCat);
+                      setEditError(null);
+                      if (nextCat === 'transfer' && pockets.length >= 2) {
+                        const validSrc = editPocketId && editPocketId !== 'none' ? editPocketId : pockets[0].id;
+                        setEditPocketId(validSrc);
+                        if (!editDestPocketId || editDestPocketId === validSrc) {
+                          const other = pockets.find((p) => p.id !== validSrc);
+                          if (other) setEditDestPocketId(other.id);
+                        }
+                      }
+                    }}
                     options={categories.map((c) => ({
                       value: c.id,
                       label: c.label,
@@ -401,7 +474,10 @@ export const TransactionDetailModal: React.FC = () => {
                   <input
                     type="date"
                     value={date}
-                    onChange={(e) => setDate(e.target.value)}
+                    onChange={(e) => {
+                      setDate(e.target.value);
+                      setEditError(null);
+                    }}
                     className="w-full bg-slate-50 dark:bg-[#1C2233] border border-slate-200 dark:border-[#273047] rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#635BFF] transition-colors"
                     required
                   />
@@ -414,9 +490,10 @@ export const TransactionDetailModal: React.FC = () => {
                         {language === 'id' ? 'Kantong Asal' : 'Source Pocket'}
                       </label>
                       <CustomDropdown
-                        value={editPocketId}
+                        value={editPocketId === 'none' ? (pockets[0]?.id || '') : editPocketId}
                         onChange={(newSource) => {
                           setEditPocketId(newSource);
+                          setEditError(null);
                           if (editDestPocketId === newSource) {
                             const other = pockets.find((p) => p.id !== newSource);
                             if (other) setEditDestPocketId(other.id);
@@ -437,9 +514,12 @@ export const TransactionDetailModal: React.FC = () => {
                       </label>
                       <CustomDropdown
                         value={editDestPocketId}
-                        onChange={(val) => setEditDestPocketId(val)}
+                        onChange={(val) => {
+                          setEditDestPocketId(val);
+                          setEditError(null);
+                        }}
                         options={pockets
-                          .filter((p) => p.id !== editPocketId)
+                          .filter((p) => p.id !== (editPocketId === 'none' ? pockets[0]?.id : editPocketId))
                           .map((pkt) => ({
                             value: pkt.id,
                             label: `Kantong ${pkt.name}`,
@@ -462,12 +542,21 @@ export const TransactionDetailModal: React.FC = () => {
                     </label>
                     <CustomDropdown
                       value={editPocketId}
-                      onChange={(val) => setEditPocketId(val)}
-                      options={pockets.map((pkt) => ({
-                        value: pkt.id,
-                        label: `Kantong ${pkt.name}`,
-                        badge: `Saldo: ${formatCurrency(pkt.balance)}`,
-                      }))}
+                      onChange={(val) => {
+                        setEditPocketId(val);
+                        setEditError(null);
+                      }}
+                      options={[
+                        {
+                          value: 'none',
+                          label: language === 'id' ? 'Pembayaran Manual / Tanpa Kantong' : 'Manual / No Pocket',
+                        },
+                        ...pockets.map((pkt) => ({
+                          value: pkt.id,
+                          label: `Kantong ${pkt.name}`,
+                          badge: `Saldo: ${formatCurrency(pkt.balance)}`,
+                        })),
+                      ]}
                       placeholder={
                         type === 'income'
                           ? language === 'id'
@@ -494,6 +583,13 @@ export const TransactionDetailModal: React.FC = () => {
                   />
                 </div>
 
+                {editError && (
+                  <div className="flex items-center space-x-2 text-xs text-red-700 bg-red-50 dark:text-red-400 dark:bg-red-950/40 p-2.5 rounded-xl border border-red-200/60 dark:border-red-900/40">
+                    <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                    <span>{editError}</span>
+                  </div>
+                )}
+
                 <div className="flex space-x-2 pt-2">
                   <button
                     type="submit"
@@ -503,7 +599,10 @@ export const TransactionDetailModal: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setIsEditing(false)}
+                    onClick={() => {
+                      setIsEditing(false);
+                      setEditError(null);
+                    }}
                     className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#1C2233] dark:hover:bg-[#252E44] text-slate-700 dark:text-[#7B88A6] hover:text-slate-900 dark:hover:text-white text-xs font-semibold cursor-pointer transition-colors"
                   >
                     {t('cancel')}

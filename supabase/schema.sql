@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS public.debts (
     total_amount NUMERIC(15, 2) NOT NULL CHECK (total_amount >= 0),
     remaining_amount NUMERIC(15, 2) NOT NULL CHECK (remaining_amount >= 0),
     due_date DATE NOT NULL,
-    installment_count INTEGER DEFAULT 12,
+    installment_count INTEGER DEFAULT NULL,
     paid_installments INTEGER DEFAULT 0,
     status TEXT NOT NULL CHECK (status IN ('active', 'paid_off', 'overdue')) DEFAULT 'active',
     reminder_notes TEXT,
@@ -367,12 +367,15 @@ CREATE POLICY "Users can delete own wishlists"
 
 -- 5.1 Auto-update updated_at timestamp function
 CREATE OR REPLACE FUNCTION public.handle_updated_at()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
 BEGIN
     NEW.updated_at = timezone('utc'::text, now());
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 -- Apply updated_at trigger to relevant tables
 DROP TRIGGER IF EXISTS set_profiles_updated_at ON public.profiles;
@@ -417,7 +420,11 @@ CREATE TRIGGER set_wishlists_updated_at
 
 -- 5.2 Auto Provision New User Profile & Default Starter Pockets on Auth Signup
 CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 BEGIN
     -- 1. Insert Profile (pockets start empty with 0 items)
     INSERT INTO public.profiles (id, email, name, avatar_url)
@@ -430,7 +437,7 @@ BEGIN
 
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
 -- Trigger to execute handle_new_user on auth.users INSERT
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
@@ -440,41 +447,80 @@ CREATE TRIGGER on_auth_user_created
 
 -- 5.3 Auto Synchronize Pocket Balance when Transactions are Created, Updated, or Deleted
 CREATE OR REPLACE FUNCTION public.sync_pocket_balance_on_transaction()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    uuid_pattern CONSTANT TEXT := '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$';
+    old_dest_uuid UUID := NULL;
+    new_dest_uuid UUID := NULL;
+    pid UUID;
+    affected_ids UUID[] := ARRAY[]::UUID[];
 BEGIN
-    -- On DELETE or UPDATE, revert the old transaction effect
     IF (TG_OP = 'DELETE' OR TG_OP = 'UPDATE') THEN
+        IF OLD.category = 'transfer' AND OLD.recipient IS NOT NULL AND OLD.recipient ~ uuid_pattern THEN
+            old_dest_uuid := OLD.recipient::uuid;
+        END IF;
+
         IF OLD.pocket_id IS NOT NULL THEN
-            IF OLD.type = 'income' THEN
-                UPDATE public.pockets 
-                SET balance = GREATEST(0, balance - OLD.amount), updated_at = timezone('utc'::text, now())
-                WHERE id = OLD.pocket_id;
-            ELSIF OLD.type = 'expense' THEN
-                UPDATE public.pockets 
+            affected_ids := array_append(affected_ids, OLD.pocket_id);
+            IF OLD.category = 'transfer' OR OLD.type = 'expense' THEN
+                UPDATE public.pockets
                 SET balance = balance + OLD.amount, updated_at = timezone('utc'::text, now())
                 WHERE id = OLD.pocket_id;
+            ELSIF OLD.type = 'income' THEN
+                UPDATE public.pockets
+                SET balance = balance - OLD.amount, updated_at = timezone('utc'::text, now())
+                WHERE id = OLD.pocket_id;
             END IF;
+        END IF;
+
+        IF old_dest_uuid IS NOT NULL THEN
+            affected_ids := array_append(affected_ids, old_dest_uuid);
+            UPDATE public.pockets
+            SET balance = balance - OLD.amount, updated_at = timezone('utc'::text, now())
+            WHERE id = old_dest_uuid;
         END IF;
     END IF;
 
-    -- On INSERT or UPDATE, apply the new transaction effect
     IF (TG_OP = 'INSERT' OR TG_OP = 'UPDATE') THEN
+        IF NEW.category = 'transfer' AND NEW.recipient IS NOT NULL AND NEW.recipient ~ uuid_pattern THEN
+            new_dest_uuid := NEW.recipient::uuid;
+        END IF;
+
         IF NEW.pocket_id IS NOT NULL THEN
-            IF NEW.type = 'income' THEN
-                UPDATE public.pockets 
-                SET balance = balance + NEW.amount, updated_at = timezone('utc'::text, now())
+            affected_ids := array_append(affected_ids, NEW.pocket_id);
+            IF NEW.category = 'transfer' OR NEW.type = 'expense' THEN
+                UPDATE public.pockets
+                SET balance = balance - NEW.amount, updated_at = timezone('utc'::text, now())
                 WHERE id = NEW.pocket_id;
-            ELSIF NEW.type = 'expense' THEN
-                UPDATE public.pockets 
-                SET balance = GREATEST(0, balance - NEW.amount), updated_at = timezone('utc'::text, now())
+            ELSIF NEW.type = 'income' THEN
+                UPDATE public.pockets
+                SET balance = balance + NEW.amount, updated_at = timezone('utc'::text, now())
                 WHERE id = NEW.pocket_id;
             END IF;
         END IF;
+
+        IF new_dest_uuid IS NOT NULL THEN
+            affected_ids := array_append(affected_ids, new_dest_uuid);
+            UPDATE public.pockets
+            SET balance = balance + NEW.amount, updated_at = timezone('utc'::text, now())
+            WHERE id = new_dest_uuid;
+        END IF;
     END IF;
+
+    -- Clamp any affected pocket balances only once at the end to prevent mid-update phantom balances
+    FOREACH pid IN ARRAY affected_ids LOOP
+        UPDATE public.pockets
+        SET balance = GREATEST(0, balance)
+        WHERE id = pid AND balance < 0;
+    END LOOP;
 
     RETURN COALESCE(NEW, OLD);
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
 DROP TRIGGER IF EXISTS on_transaction_balance_sync ON public.transactions;
 CREATE TRIGGER on_transaction_balance_sync

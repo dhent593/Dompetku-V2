@@ -1,6 +1,6 @@
 import { Transaction, UserProfile, CategorySummary, PaymentCard, Pocket, DebtItem, AssetItem, CategoryBudget, NoteItem, WishlistItem } from '@/types';
 import { INITIAL_USER, INITIAL_TRANSACTIONS, INITIAL_CARDS, INITIAL_POCKETS, INITIAL_DEBTS, INITIAL_ASSETS, INITIAL_BUDGETS, INITIAL_NOTES, INITIAL_WISHLISTS } from './dummyData';
-import { computeTxDateGroup, getLocalDateString } from './utils';
+import { computeTxDateGroup, computeTxTimestamp, getCategoryIconName, getLocalDateString } from './utils';
 
 export const STARTER_POCKETS: Pocket[] = [];
 
@@ -22,7 +22,7 @@ export const EMPTY_USER: UserProfile = {
 
 const STORAGE_KEYS = {
   USER: 'mypocket_user_v1',
-  REGISTERED_ACCOUNTS: 'mypocket_registered_accounts_v1',
+  LEGACY_REGISTERED_ACCOUNTS: 'mypocket_registered_accounts_v1',
   TRANSACTIONS: 'mypocket_transactions_v1',
   CARDS: 'mypocket_cards_v1',
   POCKETS: 'mypocket_pockets_v1',
@@ -35,19 +35,6 @@ const STORAGE_KEYS = {
   IS_LOCKED: 'mypocket_is_locked_v1',
   BALANCE_CARD_COLOR: 'mypocket_balance_card_color_v1',
 };
-
-export function hashCredential(pass: string): string {
-  let hash1 = 0x811c9dc5;
-  let hash2 = 0x9e3779b9;
-  const salted = `mypocket_salt_sec_${pass}_v2026`;
-  for (let i = 0; i < salted.length; i++) {
-    const code = salted.charCodeAt(i);
-    hash1 ^= code;
-    hash1 = (hash1 * 0x01000193) >>> 0;
-    hash2 = (hash2 + code + (hash2 << 6) + (hash2 >> 2)) >>> 0;
-  }
-  return `${hash1.toString(16).padStart(8, '0')}${hash2.toString(16).padStart(8, '0')}`;
-}
 
 class DataService {
   private isBrowser(): boolean {
@@ -101,45 +88,6 @@ class DataService {
     }
   }
 
-  // --- Registered Accounts Local Registry (Secure Hashed) ---
-  saveRegisteredAccount(account: { name: string; email: string; pass: string }): void {
-    if (!this.isBrowser()) return;
-    try {
-      const list = this.getRegisteredAccounts();
-      const filtered = list.filter((a) => a.email.toLowerCase() !== account.email.toLowerCase());
-      // Store hashed password, NEVER plaintext
-      filtered.push({
-        name: account.name,
-        email: account.email,
-        passHash: hashCredential(account.pass),
-      });
-      localStorage.setItem(STORAGE_KEYS.REGISTERED_ACCOUNTS, JSON.stringify(filtered));
-    } catch (e) {
-      console.error('Failed to save registered account', e);
-    }
-  }
-
-  getRegisteredAccounts(): Array<{ name: string; email: string; pass?: string; passHash?: string }> {
-    if (!this.isBrowser()) return [];
-    try {
-      const stored = localStorage.getItem(STORAGE_KEYS.REGISTERED_ACCOUNTS);
-      if (stored) return JSON.parse(stored);
-    } catch {}
-    return [];
-  }
-
-  verifyLocalCredentials(email: string, pass: string): { name: string; email: string } | null {
-    const list = this.getRegisteredAccounts();
-    const targetHash = hashCredential(pass);
-    const found = list.find((a) => {
-      const emailMatches = a.email.toLowerCase().trim() === email.toLowerCase().trim();
-      if (!emailMatches) return false;
-      // Supports both hashed credentials and legacy plaintext
-      return a.passHash === targetHash || a.pass === pass;
-    });
-    return found ? { name: found.name, email: found.email } : null;
-  }
-
   getAppLocked(): boolean {
     if (!this.isBrowser()) return false;
     try {
@@ -163,13 +111,15 @@ class DataService {
   getUser(): UserProfile {
     if (this.isBrowser()) {
       try {
+        // Proactively remove legacy weak credential registry if present
+        localStorage.removeItem(STORAGE_KEYS.LEGACY_REGISTERED_ACCOUNTS);
         const stored = localStorage.getItem(STORAGE_KEYS.USER);
         if (stored) {
           const user: UserProfile = JSON.parse(stored);
           const isDemo = user.email === 'smith@example.com';
-          // Sanitize lingering dummy PIN for non-demo users who haven't explicitly created one
+          // Never expose mPIN hash in client storage for non-demo users
+          user.mPinHash = isDemo ? (user.mPinHash || '1234') : '';
           if (!isDemo && !user.pinCreated) {
-            user.mPinHash = '';
             user.pinEnabled = false;
             user.pinCreated = false;
           }
@@ -190,7 +140,13 @@ class DataService {
   saveUser(user: UserProfile): void {
     if (!this.isBrowser()) return;
     try {
-      localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
+      const isDemo = user.email === 'smith@example.com';
+      // Strip mPinHash before saving to localStorage so PIN is never readable in DevTools
+      const sanitizedUser: UserProfile = {
+        ...user,
+        mPinHash: isDemo ? user.mPinHash : '',
+      };
+      localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(sanitizedUser));
     } catch (e) {
       console.error('Failed to save user profile', e);
     }
@@ -330,115 +286,190 @@ class DataService {
     return { sourcePocket, destPocket };
   }
 
-  // UPDATE
-  updateTransaction(id: string, updates: Partial<Omit<Transaction, 'id' | 'timestamp'>>): Transaction | null {
-    const transactions = this.getTransactions();
-    const index = transactions.findIndex((t) => t.id === id);
-    if (index === -1) return null;
-
-    const existing = transactions[index];
-    const pockets = this.getPockets();
-
-    if (existing.category === 'transfer') {
-      // 1. Revert old transfer from both pockets
-      const { sourcePocket: oldSource, destPocket: oldDest } = this.resolveTransferPockets(existing, pockets);
-      if (oldSource) {
-        oldSource.balance += existing.amount;
-      }
-      if (oldDest) {
-        oldDest.balance = Math.max(0, oldDest.balance - existing.amount);
-      }
-
-      // 2. Apply new transfer to both pockets
-      const updatedTx: Transaction = {
-        ...existing,
-        ...updates,
-      };
-
-      const newAmount = updatedTx.amount;
-      const newSourceId = updatedTx.pocketId || (oldSource ? oldSource.id : undefined);
-      const newDestId = updatedTx.recipient || (oldDest ? oldDest.id : undefined);
-
-      const newSource = pockets.find((p) => p.id === newSourceId);
-      const newDest = pockets.find((p) => p.id === newDestId);
-
-      if (newSource) {
-        newSource.balance = Math.max(0, newSource.balance - newAmount);
-        updatedTx.pocketId = newSource.id;
-        updatedTx.pocketName = newSource.name;
-      }
-      if (newDest) {
-        newDest.balance += newAmount;
-        updatedTx.recipient = newDest.id;
-      }
-
-      if (newSource && newDest && (!updates.title || updates.title.startsWith('Pindah Dana'))) {
-        updatedTx.title = `Pindah Dana: ${newSource.name} → ${newDest.name}`;
-      }
-
-      this.savePockets(pockets);
-
-      const totalPockets = pockets.reduce((sum, p) => sum + p.balance, 0);
-      const liquidPockets = pockets.filter((p) => !p.isAsset).reduce((sum, p) => sum + p.balance, 0);
-      const user = this.getUser();
-      user.balance = liquidPockets;
-      user.totalBalance = totalPockets;
-      this.saveUser(user);
-
-      transactions[index] = updatedTx;
-      this.saveTransactions(transactions);
-
-      return updatedTx;
-    }
-
-    // Normal non-transfer transaction update
-    // Revert old transaction on old pocket
-    if (existing.pocketId) {
-      const pkt = pockets.find((p) => p.id === existing.pocketId);
-      if (pkt) {
-        if (existing.type === 'income') {
-          pkt.balance = Math.max(0, pkt.balance - existing.amount);
-        } else {
-          pkt.balance += existing.amount;
-        }
-      }
-    }
-
-    // Apply updates
-    const updatedTx: Transaction = {
-      ...existing,
-      ...updates,
-    };
-
-    // Apply new transaction on target pocket
-    const targetPocketId = updatedTx.pocketId || existing.pocketId;
-    if (targetPocketId) {
-      const pkt = pockets.find((p) => p.id === targetPocketId);
-      if (pkt) {
-        if (updatedTx.type === 'income') {
-          pkt.balance += updatedTx.amount;
-        } else {
-          pkt.balance = Math.max(0, pkt.balance - updatedTx.amount);
-        }
-        updatedTx.pocketId = targetPocketId;
-        updatedTx.pocketName = pkt.name;
-      }
-    }
-
-    this.savePockets(pockets);
-
-    // Recalculate user balance as the sum of all liquid pockets
+  private syncUserBalanceFromPockets(pockets: Pocket[]): void {
     const totalPockets = pockets.reduce((sum, p) => sum + p.balance, 0);
     const liquidPockets = pockets.filter((p) => !p.isAsset).reduce((sum, p) => sum + p.balance, 0);
     const user = this.getUser();
     user.balance = liquidPockets;
     user.totalBalance = totalPockets;
     this.saveUser(user);
+  }
 
-    transactions[index] = updatedTx;
-    this.saveTransactions(transactions);
+  simulateTransactionUpdate(
+    existing: Transaction,
+    updates: Partial<Omit<Transaction, 'id'>>,
+    pockets: Pocket[]
+  ): { valid: boolean; error?: string; updatedTx: Transaction; nextPockets: Pocket[] } {
+    const nextPockets = pockets.map((p) => ({ ...p }));
 
-    return updatedTx;
+    // 1. Revert existing transaction cleanly using exact arithmetic (no premature clamping)
+    if (existing.category === 'transfer') {
+      const { sourcePocket: oldSource, destPocket: oldDest } = this.resolveTransferPockets(existing, nextPockets);
+      if (oldSource) {
+        oldSource.balance += existing.amount;
+      }
+      if (oldDest) {
+        oldDest.balance -= existing.amount;
+      }
+    } else if (existing.pocketId) {
+      const oldPkt = nextPockets.find((p) => p.id === existing.pocketId);
+      if (oldPkt) {
+        if (existing.type === 'income') {
+          oldPkt.balance -= existing.amount;
+        } else {
+          oldPkt.balance += existing.amount;
+        }
+      }
+    }
+
+    // 2. Build updated transaction payload
+    const nextDate = updates.date !== undefined ? updates.date : existing.date;
+    const nextCategory = updates.category !== undefined ? updates.category : existing.category;
+    const nextType: Transaction['type'] =
+      nextCategory === 'transfer'
+        ? 'expense'
+        : updates.type !== undefined
+        ? updates.type
+        : existing.type;
+
+    const updatedTx: Transaction = {
+      ...existing,
+      ...updates,
+      category: nextCategory,
+      type: nextType,
+      date: nextDate,
+      dateGroup: computeTxDateGroup(nextDate),
+      timestamp:
+        updates.timestamp !== undefined
+          ? updates.timestamp
+          : updates.date !== undefined && updates.date !== existing.date
+          ? computeTxTimestamp(nextDate, existing.timestamp)
+          : existing.timestamp,
+      iconName: getCategoryIconName(nextCategory, nextType),
+    };
+
+    if (!updatedTx.amount || updatedTx.amount <= 0 || isNaN(updatedTx.amount)) {
+      return {
+        valid: false,
+        error: 'Nominal transaksi harus lebih besar dari 0.',
+        updatedTx,
+        nextPockets,
+      };
+    }
+
+    // 3. Apply updated transaction cleanly (supports transfer <-> non-transfer conversion)
+    if (updatedTx.category === 'transfer') {
+      const newSourceId = 'pocketId' in updates ? updates.pocketId : existing.pocketId;
+      const newDestId = 'recipient' in updates ? updates.recipient : existing.recipient;
+
+      const newSource = nextPockets.find((p) => p.id === newSourceId);
+      const newDest = nextPockets.find((p) => p.id === newDestId);
+
+      if (!newSource || !newDest) {
+        return {
+          valid: false,
+          error: 'Kantong asal dan kantong tujuan transfer harus valid.',
+          updatedTx,
+          nextPockets,
+        };
+      }
+      if (newSource.id === newDest.id) {
+        return {
+          valid: false,
+          error: 'Kantong asal dan kantong tujuan tidak boleh sama.',
+          updatedTx,
+          nextPockets,
+        };
+      }
+
+      newSource.balance -= updatedTx.amount;
+      newDest.balance += updatedTx.amount;
+
+      updatedTx.pocketId = newSource.id;
+      updatedTx.pocketName = newSource.name;
+      updatedTx.recipient = newDest.id;
+
+      if (!updates.title || updates.title.startsWith('Pindah Dana')) {
+        updatedTx.title = `Pindah Dana: ${newSource.name} → ${newDest.name}`;
+      }
+    } else {
+      updatedTx.recipient = undefined;
+      const targetPocketId = 'pocketId' in updates ? updates.pocketId : existing.pocketId;
+      const isNonePocket = !targetPocketId || targetPocketId === 'none' || targetPocketId === 'manual';
+
+      if (isNonePocket) {
+        updatedTx.pocketId = undefined;
+        updatedTx.pocketName = updates.pocketName || 'Pembayaran Manual';
+      } else {
+        const targetPkt = nextPockets.find((p) => p.id === targetPocketId);
+        if (targetPkt) {
+          if (updatedTx.type === 'income') {
+            targetPkt.balance += updatedTx.amount;
+          } else {
+            targetPkt.balance -= updatedTx.amount;
+          }
+          updatedTx.pocketId = targetPkt.id;
+          updatedTx.pocketName = targetPkt.name;
+        }
+      }
+    }
+
+    // 4. Validate resulting balances are not negative
+    for (const np of nextPockets) {
+      const orig = pockets.find((p) => p.id === np.id);
+      if (np.balance < 0 && (!orig || np.balance < orig.balance)) {
+        return {
+          valid: false,
+          error: `Saldo kantong "${np.name}" tidak mencukupi untuk perubahan transaksi ini.`,
+          updatedTx,
+          nextPockets,
+        };
+      }
+      if (np.balance < 0) {
+        np.balance = 0;
+      }
+    }
+
+    return { valid: true, updatedTx, nextPockets };
+  }
+
+  validateTransactionUpdate(
+    id: string,
+    updates: Partial<Omit<Transaction, 'id'>>
+  ): { valid: boolean; error?: string } {
+    const transactions = this.getTransactions();
+    const existing = transactions.find((t) => t.id === id);
+    if (!existing) return { valid: false, error: 'Transaksi tidak ditemukan.' };
+    const pockets = this.getPockets();
+    const res = this.simulateTransactionUpdate(existing, updates, pockets);
+    return { valid: res.valid, error: res.error };
+  }
+
+  // UPDATE
+  updateTransaction(id: string, updates: Partial<Omit<Transaction, 'id'>>): Transaction | null {
+    const transactions = this.getTransactions();
+    const index = transactions.findIndex((t) => t.id === id);
+    if (index === -1) return null;
+
+    const existing = transactions[index];
+    const pockets = this.getPockets();
+    const sim = this.simulateTransactionUpdate(existing, updates, pockets);
+    if (!sim.valid) {
+      return null;
+    }
+
+    this.savePockets(sim.nextPockets);
+    this.syncUserBalanceFromPockets(sim.nextPockets);
+
+    transactions[index] = sim.updatedTx;
+    const sorted = transactions.sort((a, b) => {
+      const timeA = a.timestamp || (a.date ? new Date(`${a.date} ${a.time || '00:00'}`).getTime() : 0);
+      const timeB = b.timestamp || (b.date ? new Date(`${b.date} ${b.time || '00:00'}`).getTime() : 0);
+      return timeB - timeA;
+    });
+    this.saveTransactions(sorted);
+
+    return sim.updatedTx;
   }
 
   // DELETE
@@ -474,14 +505,7 @@ class DataService {
       }
     }
 
-    // Recalculate user balance as the sum of all liquid pockets
-    const totalPockets = pockets.reduce((sum, p) => sum + p.balance, 0);
-    const liquidPockets = pockets.filter((p) => !p.isAsset).reduce((sum, p) => sum + p.balance, 0);
-    const user = this.getUser();
-    user.balance = liquidPockets;
-    user.totalBalance = totalPockets;
-    this.saveUser(user);
-
+    this.syncUserBalanceFromPockets(pockets);
     return true;
   }
 
@@ -740,6 +764,7 @@ class DataService {
     destPocket.balance += amount;
 
     this.savePockets(pockets);
+    this.syncUserBalanceFromPockets(pockets);
 
     // Record neutral fund transfer transaction
     const localDate = customDate || getLocalDateString();
@@ -752,7 +777,7 @@ class DataService {
       date: localDate,
       dateGroup: computeTxDateGroup(localDate),
       time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-      timestamp: Date.now(),
+      timestamp: computeTxTimestamp(localDate),
       iconName: 'ArrowRightLeft',
       note: customNote?.trim() ? customNote.trim() : `Pindah dana dari ${sourcePocket.name} ke ${destPocket.name}`,
       pocketId: sourcePocket.id,
@@ -762,7 +787,8 @@ class DataService {
 
     const transactions = this.getTransactions();
     transactions.unshift(tx);
-    this.saveTransactions(transactions);
+    const sorted = transactions.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    this.saveTransactions(sorted);
 
     return tx;
   }
@@ -833,23 +859,20 @@ class DataService {
     if (!debt) {
       debt = debts.find((d) => d.remainingAmount > 0 && (d.id.includes(debtId) || debtId.includes(d.id)));
     }
-    if (!debt && debts.length === 1) {
-      debt = debts[0];
-    }
     if (!debt || debt.remainingAmount <= 0) return false;
 
+    const actualPay = Math.min(amount, debt.remainingAmount);
     const isManualPay = !pocketId || pocketId === 'none' || pocketId === 'manual';
     let pocketName = 'Pembayaran Manual';
 
     if (!isManualPay) {
       const pockets = this.getPockets();
       const pocket = pockets.find((p) => p.id === pocketId);
-      if (!pocket || pocket.balance < amount) return false;
+      if (!pocket || pocket.balance < actualPay) return false;
       pocketName = pocket.name;
     }
 
     // Update debt
-    const actualPay = Math.min(amount, debt.remainingAmount);
     debt.remainingAmount -= actualPay;
     debt.paidInstallments = (debt.paidInstallments || 0) + 1;
     if (debt.remainingAmount <= 0) {
@@ -1156,9 +1179,20 @@ class DataService {
     }
   }
 
+  clearSensitiveSessionData(email?: string): void {
+    if (!this.isBrowser()) return;
+    const targetEmail = email || this.getUser().email;
+    this.clearUserData(targetEmail);
+    localStorage.removeItem(STORAGE_KEYS.USER);
+    localStorage.removeItem(STORAGE_KEYS.IS_LOGGED_IN);
+    localStorage.removeItem(STORAGE_KEYS.LEGACY_REGISTERED_ACCOUNTS);
+    sessionStorage.removeItem(STORAGE_KEYS.IS_LOCKED);
+  }
+
   resetToDefaults(): void {
     if (!this.isBrowser()) return;
     localStorage.removeItem(STORAGE_KEYS.USER);
+    localStorage.removeItem(STORAGE_KEYS.LEGACY_REGISTERED_ACCOUNTS);
     localStorage.removeItem(STORAGE_KEYS.TRANSACTIONS);
     localStorage.removeItem(STORAGE_KEYS.CARDS);
     localStorage.removeItem(STORAGE_KEYS.POCKETS);

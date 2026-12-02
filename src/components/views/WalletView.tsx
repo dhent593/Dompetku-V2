@@ -49,7 +49,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatCurrency, formatNumberInput, parseNumberInput, formatTxDate } from '@/lib/utils';
+import { formatCurrency, formatNumberInput, parseNumberInput, formatTxDate, getLocalDateString } from '@/lib/utils';
 import { CustomDropdown } from '@/components/common/CustomDropdown';
 import { NoteItem, WishlistItem, PaymentCard, AssetItem, DebtItem, CategoryBudget, Transaction, Pocket } from '@/types';
 
@@ -508,18 +508,27 @@ export const WalletView: React.FC = () => {
   const assetGainPercent = totalAssetsPurchase > 0 ? ((assetGain / totalAssetsPurchase) * 100).toFixed(1) : '0';
   const totalAssetItemsCount = assets.length + assetPockets.length;
 
-  const activeDebts = debts.filter((d) => d.status !== 'paid_off');
-  const totalDebtsRemaining = activeDebts.reduce((sum, d) => sum + d.remainingAmount, 0);
-  const totalDebtsOriginal = debts.reduce((sum, d) => sum + d.totalAmount, 0);
-  const totalDebtsPaid = totalDebtsOriginal - totalDebtsRemaining;
+  const activeDebts = debts.filter((d) => d.status !== 'paid_off' && d.remainingAmount > 0);
+  const totalDebtsRemaining = activeDebts.reduce((sum, d) => sum + Math.max(0, d.remainingAmount), 0);
+  const totalDebtsPaid = debts.reduce((sum, d) => sum + Math.max(0, d.totalAmount - d.remainingAmount), 0);
 
   const netWorth = liquidPocketsBalance + totalAssetsValue - totalDebtsRemaining;
 
   const now = new Date();
   const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const currentMonthSpent = transactions
-    .filter((tx) => tx.type === 'expense' && tx.date.startsWith(currentMonthStr))
-    .reduce((sum, tx) => sum + tx.amount, 0);
+  const budgetedCategorySet = new Set(budgets.filter((b) => b.monthlyLimit > 0).map((b) => b.category));
+  const currentMonthSpent =
+    budgetedCategorySet.size > 0
+      ? transactions
+          .filter(
+            (tx) =>
+              tx.type === 'expense' &&
+              tx.category !== 'transfer' &&
+              budgetedCategorySet.has(tx.category) &&
+              tx.date?.startsWith(currentMonthStr)
+          )
+          .reduce((sum, tx) => sum + tx.amount, 0)
+      : 0;
   const totalBudgetLimit = budgets.reduce((sum, b) => sum + b.monthlyLimit, 0);
   const budgetPercent =
     totalBudgetLimit > 0 ? Math.min(100, Math.round((currentMonthSpent / totalBudgetLimit) * 100)) : 0;
@@ -637,7 +646,7 @@ export const WalletView: React.FC = () => {
         category: newAssetCategory,
         purchasePrice: finalPurchasePrice,
         currentValue: currentNum,
-        purchaseDate: new Date().toISOString().split('T')[0],
+        purchaseDate: getLocalDateString(),
         pocketId: newAssetPocketId && newAssetPocketId !== 'none' ? newAssetPocketId : undefined,
         notes: newAssetNotes.trim() || undefined,
       });
@@ -681,7 +690,7 @@ export const WalletView: React.FC = () => {
       content: newNoteContent.trim(),
       tag: newNoteTag.trim() || 'Umum',
       isPinned: newNotePinned,
-      date: new Date().toISOString().split('T')[0],
+      date: getLocalDateString(),
     });
     setNewNoteTitle('');
     setNewNoteContent('');
@@ -790,7 +799,7 @@ export const WalletView: React.FC = () => {
       lender: newDebtLender.trim() || (language === 'id' ? 'Lainnya' : 'Other'),
       totalAmount: totalNum,
       remainingAmount: totalNum,
-      dueDate: newDebtDueDate || new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString().split('T')[0],
+      dueDate: newDebtDueDate || getLocalDateString(new Date(Date.now() + 30 * 24 * 3600 * 1000)),
       installmentCount: countNum,
       paidInstallments: 0,
       status: 'active',
@@ -1545,7 +1554,7 @@ export const WalletView: React.FC = () => {
                         {language === 'id' ? 'Total Nilai Pasar Aset' : 'Total Asset Market Value'}
                       </span>
                       <span className="text-xs font-bold text-slate-700 dark:text-white">
-                        {assets.length} Aset
+                        {totalAssetItemsCount} Aset
                       </span>
                     </div>
                     <div className="text-2xl font-black text-slate-900 dark:text-white mt-1">

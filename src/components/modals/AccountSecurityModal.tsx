@@ -8,20 +8,30 @@ import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
 
+function bufferToBase64Url(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
 export const AccountSecurityModal: React.FC = () => {
-  const { user, updateUser } = useAuth();
+  const { user, updateUser, setAccountPin } = useAuth();
   const { activeModal, setActiveModal } = useFinance();
   const { t, language } = useLanguage();
   const [oldPin, setOldPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [msg, setMsg] = useState<{ text: string; isError: boolean } | null>(null);
 
   const isOpen = activeModal === 'accountSecurity';
 
   const isDemo = user.email === 'smith@example.com';
   // Strict check: non-demo users MUST have pinCreated === true to be considered having a PIN
-  const hasPin = isDemo || Boolean(user.pinCreated === true && user.mPinHash && user.mPinHash.trim().length === 4);
+  const hasPin = isDemo || Boolean(user.pinCreated === true);
 
   // If user does not have a PIN yet, force pinEnabled to false to prevent invalid lock
   useEffect(() => {
@@ -30,20 +40,9 @@ export const AccountSecurityModal: React.FC = () => {
     }
   }, [hasPin, user.pinEnabled]);
 
-  const handleSavePin = (e: React.FormEvent) => {
+  const handleSavePin = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    // If user already had a PIN, verify old PIN
-    if (hasPin) {
-      const isOldPinCorrect = oldPin === user.mPinHash || (isDemo && oldPin === '1234');
-      if (!isOldPinCorrect) {
-        setMsg({
-          text: language === 'id' ? 'mPIN saat ini salah.' : 'Current mPIN is incorrect.',
-          isError: true,
-        });
-        return;
-      }
-    }
+    if (isSubmitting) return;
 
     // Validate new PIN format
     if (newPin.length !== 4 || !/^\d+$/.test(newPin)) {
@@ -62,27 +61,34 @@ export const AccountSecurityModal: React.FC = () => {
       return;
     }
 
-    // Save PIN and explicitly mark as created
-    updateUser({
-      mPinHash: newPin,
-      pinCreated: true,
-      pinEnabled: true,
-    });
+    setIsSubmitting(true);
+    try {
+      const res = await setAccountPin(newPin, hasPin ? oldPin : undefined);
+      if (!res.success) {
+        setMsg({
+          text: res.error || (language === 'id' ? 'Gagal memperbarui mPIN.' : 'Failed to update mPIN.'),
+          isError: true,
+        });
+        return;
+      }
 
-    setMsg({
-      text: !hasPin
-        ? (language === 'id' ? 'mPIN berhasil dibuat & kunci aplikasi sekarang aktif!' : 'mPIN created & app lock enabled!')
-        : (language === 'id' ? 'mPIN berhasil diperbarui!' : 'mPIN updated successfully!'),
-      isError: false,
-    });
+      setMsg({
+        text: !hasPin
+          ? (language === 'id' ? 'mPIN berhasil dibuat & kunci aplikasi sekarang aktif!' : 'mPIN created & app lock enabled!')
+          : (language === 'id' ? 'mPIN berhasil diperbarui!' : 'mPIN updated successfully!'),
+        isError: false,
+      });
 
-    setTimeout(() => {
-      setActiveModal(null);
-      setOldPin('');
-      setNewPin('');
-      setConfirmPin('');
-      setMsg(null);
-    }, 1500);
+      setTimeout(() => {
+        setActiveModal(null);
+        setOldPin('');
+        setNewPin('');
+        setConfirmPin('');
+        setMsg(null);
+      }, 1500);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleTogglePinLock = () => {
@@ -105,7 +111,7 @@ export const AccountSecurityModal: React.FC = () => {
     });
   };
 
-  const handleToggleBiometrics = () => {
+  const handleToggleBiometrics = async () => {
     if (!hasPin) {
       setMsg({
         text: language === 'id'
@@ -115,7 +121,87 @@ export const AccountSecurityModal: React.FC = () => {
       });
       return;
     }
+
     const next = !user.biometricEnabled;
+    if (next) {
+      if (
+        typeof window === 'undefined' ||
+        !window.PublicKeyCredential ||
+        typeof navigator === 'undefined' ||
+        !navigator.credentials
+      ) {
+        setMsg({
+          text: language === 'id'
+            ? 'Perangkat atau browser ini tidak mendukung WebAuthn biometrik.'
+            : 'This device or browser does not support WebAuthn biometrics.',
+          isError: true,
+        });
+        return;
+      }
+
+      try {
+        const available = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+        if (!available) {
+          setMsg({
+            text: language === 'id'
+              ? 'Sensor biometrik perangkat tidak tersedia.'
+              : 'Device biometric authenticator unavailable.',
+            isError: true,
+          });
+          return;
+        }
+
+        const challenge = new Uint8Array(32);
+        window.crypto.getRandomValues(challenge);
+        const userIdBytes = new TextEncoder().encode(user.id || user.email || 'mypocket_user');
+
+        const credential = (await navigator.credentials.create({
+          publicKey: {
+            challenge,
+            rp: { name: 'MyPocket' },
+            user: {
+              id: userIdBytes,
+              name: user.email || 'user@mypocket',
+              displayName: user.name || 'MyPocket User',
+            },
+            pubKeyCredParams: [
+              { alg: -7, type: 'public-key' },
+              { alg: -257, type: 'public-key' },
+            ],
+            authenticatorSelection: {
+              authenticatorAttachment: 'platform',
+              userVerification: 'required',
+            },
+            timeout: 60000,
+          },
+        })) as PublicKeyCredential | null;
+
+        if (!credential) {
+          setMsg({
+            text: language === 'id' ? 'Pendaftaran biometrik dibatalkan.' : 'Biometric enrollment cancelled.',
+            isError: true,
+          });
+          return;
+        }
+
+        if (user.email) {
+          const safeEmail = user.email.replace(/[^a-zA-Z0-9_]/g, '_');
+          localStorage.setItem(`mypocket_webauthn_${safeEmail}`, bufferToBase64Url(credential.rawId));
+        }
+      } catch {
+        setMsg({
+          text: language === 'id'
+            ? 'Gagal mendaftarkan biometrik perangkat. Pastikan kunci layar perangkat aktif.'
+            : 'Failed to enroll device biometrics.',
+          isError: true,
+        });
+        return;
+      }
+    } else if (user.email) {
+      const safeEmail = user.email.replace(/[^a-zA-Z0-9_]/g, '_');
+      localStorage.removeItem(`mypocket_webauthn_${safeEmail}`);
+    }
+
     updateUser({ biometricEnabled: next });
     setMsg({
       text: next
@@ -310,7 +396,8 @@ export const AccountSecurityModal: React.FC = () => {
                 whileHover={{ scale: 1.01 }}
                 whileTap={{ scale: 0.97 }}
                 type="submit"
-                className="w-full py-2.5 rounded-xl bg-[#635BFF] hover:bg-[#564EE6] text-white text-xs font-bold transition-all cursor-pointer mt-1 shadow-sm active:scale-95"
+                disabled={isSubmitting}
+                className="w-full py-2.5 rounded-xl bg-[#635BFF] hover:bg-[#564EE6] text-white text-xs font-bold transition-all cursor-pointer mt-1 shadow-sm active:scale-95 disabled:opacity-50"
               >
                 {!hasPin
                   ? (language === 'id' ? 'Buat & Aktifkan mPIN' : 'Create & Enable mPIN')

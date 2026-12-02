@@ -103,31 +103,24 @@ export const CustomizeCardModal: React.FC = () => {
     .reduce((sum, p) => sum + p.balance, 0);
 
   const now = new Date();
-  const currentMonth = now.getMonth();
-  const currentYear = now.getFullYear();
+  const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
   const thisMonthIncome = transactions
-    .filter((t) => {
-      const d = new Date(t.date);
-      return (
+    .filter(
+      (t) =>
         t.type === 'income' &&
         t.category !== 'transfer' &&
-        d.getMonth() === currentMonth &&
-        d.getFullYear() === currentYear
-      );
-    })
+        Boolean(t.date?.startsWith(currentMonthStr))
+    )
     .reduce((sum, t) => sum + t.amount, 0);
 
   const thisMonthExpense = transactions
-    .filter((t) => {
-      const d = new Date(t.date);
-      return (
+    .filter(
+      (t) =>
         t.type === 'expense' &&
         t.category !== 'transfer' &&
-        d.getMonth() === currentMonth &&
-        d.getFullYear() === currentYear
-      );
-    })
+        Boolean(t.date?.startsWith(currentMonthStr))
+    )
     .reduce((sum, t) => sum + t.amount, 0);
 
   const handleApply = () => {

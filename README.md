@@ -47,8 +47,8 @@
   - Alokasi target dana dan progress bar persentase pencapaian.
   - Fitur **Pindah Dana (Transfer Antar Kantong)** yang otomatis memperbarui saldo kedua kantong secara instan.
 - 🧾 **Catatan Hutang & Pinjaman (Debts & Loans)**:
-  - Pelacakan pinjaman aktif, tanggal jatuh tempo, dan rincian tenor cicilan.
-  - Fitur **Bayar / Cicil Hutang**: Memotong saldo langsung dari salah satu kantong keuangan dan mencatat riwayat cicilan.
+  - Pelacakan pinjaman aktif, tanggal jatuh tempo, tenor tetap maupun **fleksibel (tanpa batas jumlah cicilan)**, serta accordion riwayat pembayaran cicilan.
+  - Fitur **Bayar / Cicil Hutang**: Memotong saldo langsung dari salah satu kantong keuangan (atau pembayaran manual/tunai) dan mencatat transaksi serta riwayat cicilan secara otomatis.
 - 📈 **Portofolio Aset & Investasi**:
   - Inventarisasi aset properti, kendaraan, logam mulia/emas, saham, obligasi, dan reksadana.
   - Perhitungan otomatis nilai perolehan vs nilai pasar saat ini serta estimasi keuntungan (*gain*).
@@ -69,10 +69,11 @@
 - Breakdown proporsi pengeluaran berdasarkan kategori transaksi.
 - Filter periode waktu fleksibel (Bulanan, Mingguan, Tahunan).
 
-### 4. 🔐 Keamanan & Autentikasi
-- **4-Digit mPIN**: Keypad numerik interaktif untuk proteksi akses data privat (Default Demo PIN: `1234`).
-- **Simulasi Biometrik**: Sensor sidik jari / Face ID dengan efek radial pulse modern.
-- **Auto-Lock Screen**: Perlindungan otomatis saat sesi ditutup atau pengguna keluar dari aplikasi.
+### 4. 🔐 Keamanan, BFF API Proxy, & Autentikasi
+- **Backend-for-Frontend (BFF) Proxy**: Seluruh komunikasi ke Supabase berjalan melalui Next.js API Route Handlers (`/api/auth/*`, `/api/finance/*`, `/api/security/*`) dengan cookie sesi `HttpOnly`, sehingga URL dan *API key* Supabase tidak pernah terekspos ke frontend/browser.
+- **4-Digit mPIN (Server-Side HMAC-SHA256)**: Verifikasi dan penyimpanan mPIN di-hash secara kriptografis di sisi server (tidak pernah disimpan sebagai plaintext di browser atau `localStorage`).
+- **Biometrik WebAuthn**: Dukungan autentikasi sidik jari / Face ID perangkat berbasis standar WebAuthn (*platform authenticator*) dengan fallback aman ke mPIN.
+- **Auto-Lock & Session Cleanup**: Perlindungan otomatis saat aplikasi dibuka serta pembersihan menyeluruh cache sesi saat keluar akun.
 
 ### 5. 🌓 Desain Dual-Theme & Borderless
 - **Mode Gelap (Dark Mode)**: Nuansa *matte dark fintech* berkelas (`#0A0D15`, `#141824`).
@@ -85,11 +86,11 @@
 
 | Komponen | Teknologi | Keterangan |
 | :--- | :--- | :--- |
-| **Framework** | Next.js 14 (App Router) | Server-side rendering, Client Components, Fast Refresh |
+| **Framework** | Next.js 14 (App Router) | Server Route Handlers (BFF Proxy), Client Components, Fast Refresh |
 | **Language** | TypeScript (Strict Mode) | Type-safety penuh pada seluruh model data dan state |
 | **Styling** | Tailwind CSS 3.4 | Utility-first CSS dengan custom fintech design system |
-| **Database & Auth** | Supabase (PostgreSQL) | Managed relational database dengan Row Level Security (RLS) |
-| **Client Library** | `@supabase/supabase-js` | SDK resmi Supabase untuk operasi query, auth, dan storage |
+| **Database & Auth** | Supabase (PostgreSQL) | Managed relational database dengan Row Level Security (RLS) & Trigger atomik |
+| **Server Client** | `@supabase/supabase-js` (Server-Only) | SDK Supabase berjalan eksklusif di server API routes via `HttpOnly` cookies |
 | **Animations** | Framer Motion 11 | Transisi halaman mulus, gesture spring, modal dialog |
 | **Icons** | Lucide React | Koleksi ikon SVG modern dan konsisten |
 
@@ -126,11 +127,12 @@ Di root folder project `MyPocket`, duplikasi file [`.env.example`](.env.example)
 cp .env.example .env.local
 ```
 
-Lalu buka file `.env.local` dan tempelkan kredensial dari Langkah 2:
+Lalu buka file `.env.local` dan tempelkan kredensial dari Langkah 2 (**tanpa** prefix `NEXT_PUBLIC_` agar tetap aman di sisi server):
 
 ```env
-NEXT_PUBLIC_SUPABASE_URL=https://xxxxxxxxxxxxxxxxxxxx.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+SUPABASE_URL=https://xxxxxxxxxxxxxxxxxxxx.supabase.co
+SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+PIN_PEPPER=ganti-dengan-string-acak-minimal-32-karakter
 ```
 
 ---
@@ -138,13 +140,13 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 ### Langkah 4: Eksekusi Skema Database di SQL Editor
 1. Pada menu sidebar Supabase, buka menu **SQL Editor**.
 2. Klik tombol **"New query"**.
-3. Buka file [`supabase/schema.sql`](supabase/schema.sql) dari repositori ini, salin seluruh kodenya, lalu tempelkan ke SQL Editor Supabase.
+3. Untuk database baru, buka file [`supabase/schema.sql`](supabase/schema.sql), salin seluruh kodenya, lalu tempelkan ke SQL Editor Supabase. *(Jika Anda sudah menjalankan versi skema sebelumnya, cukup jalankan migrasi tambahan di [`supabase/migrations/20261202_fix_triggers_and_security.sql`](supabase/migrations/20261202_fix_triggers_and_security.sql))*.
 4. Klik tombol **"Run"** (atau tekan `Ctrl + Enter`).
-5. Supabase akan secara otomatis membuat:
+5. Supabase akan secara otomatis membuat / memperbarui:
    - 10 Tabel Relasional (`profiles`, `pockets`, `payment_cards`, `transactions`, `debts`, `debt_payments`, `assets`, `category_budgets`, `notes`, `wishlists`).
    - Indeks B-Tree untuk query berkecepatan tinggi.
    - Kebijakan keamanan **Row Level Security (RLS)** pada setiap tabel.
-   - Trigger otomatis `handle_new_user()` yang langsung membuat profil dan 3 kantong awal (*Mandiri*, *BRI*, *ShoppePay*) saat pengguna pertama kali mendaftar.
+   - Trigger otomatis `handle_new_user()` untuk inisialisasi profil pengguna baru, serta `sync_pocket_balance_on_transaction()` untuk sinkronisasi saldo kantong secara atomik (termasuk transfer dua arah).
    - Trigger auto-update timestamp `updated_at`.
 
 ---
@@ -305,7 +307,7 @@ Salin file `.env.example` ke `.env.local` lalu masukkan kunci Supabase Anda:
 cp .env.example .env.local
 ```
 
-> **Catatan**: Aplikasi tetap dapat berjalan sempurna dengan fallback simulasi data lokal (*localStorage*) jika variabel lingkungan Supabase belum diisi.
+> **Catatan**: Untuk eksplorasi cepat tanpa konfigurasi Supabase, Anda dapat masuk dengan akun demo bawaan (`smith@example.com` / `password123`, PIN: `1234`).
 
 ### 4. Jalankan Development Server
 ```bash
@@ -326,15 +328,18 @@ MyPocket/
 ├── package.json                     # Konfigurasi dependensi project
 ├── README.md                        # Dokumentasi teknis & panduan lengkap
 ├── supabase/
-│   └── schema.sql                   # Skema SQL PostgreSQL produksi untuk Supabase
+│   ├── schema.sql                   # Skema SQL PostgreSQL lengkap untuk Supabase
+│   └── migrations/
+│       └── 20261202_fix_triggers_and_security.sql # Migrasi perbaikan trigger & tenor
 ├── src/
 │   ├── app/
+│   │   ├── api/                     # BFF Server API Route Handlers (Auth, Finance, Security)
 │   │   ├── globals.css              # Sistem styling global, shadow layer & themes
 │   │   ├── layout.tsx               # Root layout Next.js dengan ThemeProvider
 │   │   └── page.tsx                 # Root view orchestrator & modal wrappers
 │   ├── components/
 │   │   ├── auth/
-│   │   │   ├── LockScreen.tsx       # Layar kunci mPIN & sensor biometrik
+│   │   │   ├── LockScreen.tsx       # Layar kunci mPIN & WebAuthn biometrik
 │   │   │   └── LoginView.tsx        # Layar autentikasi masuk / daftar
 │   │   ├── modals/                  # 15+ Popup & Action Sheets borderless
 │   │   │   ├── AddPocketModal.tsx
@@ -352,15 +357,18 @@ MyPocket/
 │   │       ├── TransactionsView.tsx # Rincian riwayat transaksi & pencarian
 │   │       └── SettingsView.tsx     # Profil & pengaturan preferensi
 │   ├── context/
-│   │   ├── AuthContext.tsx          # State sesi autentikasi & mPIN
-│   │   ├── FinanceContext.tsx       # State reaktif keuangan global
+│   │   ├── AuthContext.tsx          # State sesi autentikasi, mPIN & WebAuthn
+│   │   ├── FinanceContext.tsx       # State reaktif keuangan global & sinkronisasi BFF
 │   │   ├── LanguageContext.tsx      # Sistem bilingual (Bahasa Indonesia & Inggris)
 │   │   └── ThemeContext.tsx         # Manajemen tema gelap / terang
 │   ├── lib/
-│   │   ├── dataService.ts           # Service data reaktif & fallback cache
+│   │   ├── server/
+│   │   │   ├── supabaseServer.ts    # Server-only Supabase client, cookies & hashing PIN
+│   │   │   └── financeMappers.ts    # Mapper & rekonsiliasi saldo server-side
+│   │   ├── dataService.ts           # Service kalkulasi & cache lokal terisolasi
 │   │   ├── dummyData.ts             # Data inisial bawaan demo
-│   │   ├── supabaseClient.ts        # Inisialisasi SDK klien Supabase
-│   │   └── supabaseService.ts       # Service CRUD terintegrasi Supabase
+│   │   ├── supabaseClient.ts        # Flag aman sisi klien (tanpa kredensial API)
+│   │   └── supabaseService.ts       # Klien HTTP BFF ke endpoint `/api/*` internal
 │   └── types/
 │       └── index.ts                 # TypeScript types & interface komprehensif
 ```
@@ -379,9 +387,10 @@ MyPocket dirancang khusus agar siap di-deploy secara instan ke platform cloud **
    ```
 2. Buka dashboard [Vercel](https://vercel.com) dan klik **"Add New"** > **"Project"**.
 3. Pilih repositori GitHub `MyPocket` Anda dan klik **"Import"**.
-4. Pada bagian **Environment Variables**, tambahkan dua variabel kunci:
-   - `NEXT_PUBLIC_SUPABASE_URL` = *(URL Project Supabase Anda)*
-   - `NEXT_PUBLIC_SUPABASE_ANON_KEY` = *(Anon Public Key Supabase Anda)*
+4. Pada bagian **Environment Variables**, tambahkan variabel server-side berikut (jangan gunakan prefix `NEXT_PUBLIC_`):
+   - `SUPABASE_URL` = *(URL Project Supabase Anda)*
+   - `SUPABASE_ANON_KEY` = *(Anon Public Key Supabase Anda)*
+   - `PIN_PEPPER` = *(Opsional: string acak rahasia untuk hashing mPIN)*
 5. Klik **"Deploy"**.
 6. Dalam waktu kurang dari 2 menit, aplikasi MyPocket Anda sudah tayang secara langsung di internet dengan performa Edge CDN kelas dunia! 🚀
 

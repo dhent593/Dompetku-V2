@@ -137,4 +137,55 @@ export function getTxPocketLabel(tx: Transaction, pockets: Pocket[] = []): strin
   return '';
 }
 
+/**
+ * Returns canonical iconName for a transaction category & type
+ */
+export function getCategoryIconName(
+  category: Transaction['category'],
+  type: Transaction['type']
+): string {
+  switch (category) {
+    case 'shopping':
+      return 'ShoppingBag';
+    case 'bill':
+      return 'Wifi';
+    case 'salary':
+      return 'ArrowDownLeft';
+    case 'travel':
+      return 'Car';
+    case 'investment':
+      return 'Building2';
+    case 'food':
+      return 'Utensils';
+    case 'health':
+      return 'Heart';
+    case 'education':
+      return 'GraduationCap';
+    case 'entertainment':
+      return 'Film';
+    case 'family':
+      return 'Home';
+    case 'gift':
+      return 'Gift';
+    case 'transfer':
+      return 'ArrowRightLeft';
+    default:
+      return type === 'income' ? 'ArrowDownLeft' : 'ArrowUpRight';
+  }
+}
+
+/**
+ * Computes local epoch timestamp from YYYY-MM-DD while preserving time-of-day
+ */
+export function computeTxTimestamp(dateStr: string, referenceTimestamp?: number): number {
+  const parts = dateStr.split('-');
+  if (parts.length !== 3) return referenceTimestamp || Date.now();
+  const year = parseInt(parts[0], 10);
+  const month = parseInt(parts[1], 10) - 1;
+  const day = parseInt(parts[2], 10);
+  const ref = referenceTimestamp ? new Date(referenceTimestamp) : new Date();
+  const d = new Date(year, month, day, ref.getHours(), ref.getMinutes(), ref.getSeconds(), ref.getMilliseconds());
+  return isNaN(d.getTime()) ? Date.now() : d.getTime();
+}
+
 

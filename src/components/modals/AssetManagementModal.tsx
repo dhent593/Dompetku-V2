@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatCurrency, formatNumberInput, parseNumberInput } from '@/lib/utils';
+import { formatCurrency, formatNumberInput, parseNumberInput, getLocalDateString } from '@/lib/utils';
 import { AssetItem } from '@/types';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
 
@@ -113,7 +113,7 @@ export const AssetManagementModal: React.FC = () => {
       category,
       currentValue: currVal,
       purchasePrice: finalPurPrice,
-      purchaseDate: purchaseDate || new Date().toISOString().split('T')[0],
+      purchaseDate: purchaseDate || getLocalDateString(),
       pocketId: fundingPocketId && fundingPocketId !== 'none' ? fundingPocketId : undefined,
       notes: notes.trim(),
     });

@@ -27,8 +27,8 @@ export const WithdrawModal: React.FC = () => {
       setError(language === 'id' ? 'Nominal tidak valid' : 'Invalid amount');
       return;
     }
-    if (num > user.totalBalance) {
-      setError(`Max: ${formatCurrency(user.totalBalance)}`);
+    if (num > user.balance) {
+      setError(`Max: ${formatCurrency(user.balance)}`);
       return;
     }
 
@@ -88,7 +88,7 @@ export const WithdrawModal: React.FC = () => {
                 <CheckCircle2 className="w-16 h-16 text-[#10B981] mb-3" />
                 <h4 className="text-lg font-bold text-slate-900 dark:text-white">{t('withdraw_success')}</h4>
                 <p className="text-xs text-slate-500 dark:text-[#7B88A6] mt-1">
-                  {formatCurrency(parseFloat(amount))} {t('withdrawal_to')} {bank}
+                  {formatCurrency(parseNumberInput(amount))} {t('withdrawal_to')} {bank}
                 </p>
               </motion.div>
             ) : (
@@ -109,7 +109,7 @@ export const WithdrawModal: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs text-slate-700 dark:text-[#7B88A6] font-medium">{t('amount_label')}</label>
-                    <span className="text-[11px] font-semibold text-emerald-600 dark:text-[#10B981]">{t('available_label')}: {formatCurrency(user.totalBalance)}</span>
+                    <span className="text-[11px] font-semibold text-emerald-600 dark:text-[#10B981]">{t('available_label')}: {formatCurrency(user.balance)}</span>
                   </div>
                   <input
                     type="text"
@@ -137,7 +137,7 @@ export const WithdrawModal: React.FC = () => {
                     ))}
                     <button
                       type="button"
-                      onClick={() => setAmount(formatNumberInput(user.totalBalance))}
+                      onClick={() => setAmount(formatNumberInput(user.balance))}
                       className="text-[11px] font-semibold py-1 px-2.5 rounded-lg bg-slate-100 dark:bg-[#1C2233] text-[#635BFF] hover:text-white hover:bg-[#635BFF] cursor-pointer transition-colors"
                     >
                       {t('all_balance')}

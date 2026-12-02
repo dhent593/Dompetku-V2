@@ -16,7 +16,6 @@ import { useFinance } from '@/context/FinanceContext';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
-import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient';
 import { SupabaseService } from '@/lib/supabaseService';
 
 export const ResetDatabaseModal: React.FC = () => {
@@ -54,33 +53,23 @@ export const ResetDatabaseModal: React.FC = () => {
     try {
       const isDemo = !user?.email || user.email === 'smith@example.com';
 
-      // 1. Password Verification
-      if (isSupabaseConfigured && !isDemo) {
-        const { error: authError } = await supabase.auth.signInWithPassword({
-          email: user.email,
-          password: password.trim(),
-        });
-
-        if (authError) {
-          setError('Password salah. Verifikasi akun gagal.');
-          setLoading(false);
-          return;
-        }
-      } else {
-        // Fallback for demo user
+      if (isDemo) {
         if (password.trim() !== 'password123' && password.trim() !== '1234') {
           setError('Password salah. Demo password: password123 atau PIN: 1234');
           setLoading(false);
           return;
         }
+      } else {
+        // Verify password and wipe Supabase data atomically on the server
+        const res = await SupabaseService.resetUserData(password.trim());
+        if (!res.success) {
+          setError(res.error || 'Password salah. Verifikasi akun gagal.');
+          setLoading(false);
+          return;
+        }
       }
 
-      // 2. Wipe Supabase data if configured
-      if (isSupabaseConfigured && !isDemo) {
-        await SupabaseService.resetUserData();
-      }
-
-      // 3. Reset Local Context & Local Storage
+      // Reset Local Context & Local Storage
       resetData();
 
       setSuccess(true);

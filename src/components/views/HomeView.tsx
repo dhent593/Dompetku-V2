@@ -249,7 +249,7 @@ export const HomeView: React.FC = () => {
   const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
   const thisMonthTransactions = transactions.filter((tx) =>
-    tx.date ? tx.date.startsWith(currentMonthStr) : true
+    tx.date ? tx.date.startsWith(currentMonthStr) : false
   );
 
   const thisMonthIncome = thisMonthTransactions
@@ -288,10 +288,10 @@ export const HomeView: React.FC = () => {
         ) {
           return <ArrowRightLeft className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
         }
-        if (tx.type === 'income' || tx.iconName === 'ArrowDownLeft') {
+        if (tx.type === 'income') {
           return <ArrowDownLeft className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
         }
-        if (tx.type === 'expense' || tx.iconName === 'ArrowUpRight') {
+        if (tx.type === 'expense') {
           return <ArrowUpRight className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
         }
         return <ShoppingBag className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;

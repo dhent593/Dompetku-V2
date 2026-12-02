@@ -67,10 +67,12 @@ export const INITIAL_CARDS: PaymentCard[] = [
   },
 ];
 
+import { getLocalDateString } from './utils';
+
 const getIsoDateAgo = (daysAgo: number = 0) => {
   const d = new Date();
   d.setDate(d.getDate() - daysAgo);
-  return d.toISOString().split('T')[0];
+  return getLocalDateString(d);
 };
 
 export const INITIAL_TRANSACTIONS: Transaction[] = [

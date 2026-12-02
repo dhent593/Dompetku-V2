@@ -1,9 +1,20 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { Transaction, CategorySummary, NavTab, PaymentCard, Pocket, DebtItem, AssetItem, CategoryBudget, NoteItem, WishlistItem } from '@/types';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import {
+  Transaction,
+  CategorySummary,
+  NavTab,
+  PaymentCard,
+  Pocket,
+  DebtItem,
+  AssetItem,
+  CategoryBudget,
+  NoteItem,
+  WishlistItem,
+} from '@/types';
 import { dataService } from '@/lib/dataService';
-import { computeTxDateGroup, getLocalDateString } from '@/lib/utils';
+import { computeTxDateGroup, getCategoryIconName, getLocalDateString } from '@/lib/utils';
 import {
   CATEGORY_SUMMARIES,
   INITIAL_TRANSACTIONS,
@@ -17,7 +28,6 @@ import {
 } from '@/lib/dummyData';
 import { useAuth } from './AuthContext';
 import { SupabaseService } from '@/lib/supabaseService';
-import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient';
 
 interface FinanceContextType {
   transactions: Transaction[];
@@ -60,7 +70,7 @@ interface FinanceContextType {
   }) => Transaction;
   updateTransaction: (
     id: string,
-    updates: Partial<Omit<Transaction, 'id' | 'timestamp'>>
+    updates: Partial<Omit<Transaction, 'id'>>
   ) => Transaction | null;
   deleteTransaction: (id: string) => boolean;
   addCard: (card: Omit<PaymentCard, 'id'>) => PaymentCard;
@@ -114,6 +124,74 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [categories, setCategories] = useState<CategorySummary[]>(CATEGORY_SUMMARIES);
   const [activeTab, setActiveTabState] = useState<NavTab>('home');
   const [tabHistory, setTabHistory] = useState<NavTab[]>(['home']);
+  const [activeModal, setActiveModal] = useState<string | null>(null);
+  const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Maps temporary local IDs (e.g. tx_..., pkt_...) to server UUIDs and awaits in-flight creations
+  const idMapRef = useRef<Map<string, string>>(new Map());
+  const pendingCreationRef = useRef<Map<string, Promise<string | null>>>(new Map());
+
+  const resolveServerId = async (localOrServerId: string): Promise<string> => {
+    const pending = pendingCreationRef.current.get(localOrServerId);
+    if (pending) {
+      try {
+        const resolved = await pending;
+        if (resolved) return resolved;
+      } catch {
+        // ignore
+      }
+    }
+    return idMapRef.current.get(localOrServerId) || localOrServerId;
+  };
+
+  const replaceLocalIdInState = (localId: string, serverId: string, kind: 'tx' | 'pocket' | 'card' | 'debt' | 'asset' | 'note' | 'wish') => {
+    idMapRef.current.set(localId, serverId);
+    if (kind === 'tx') {
+      const all = dataService.getTransactions().map((t) => (t.id === localId ? { ...t, id: serverId } : t));
+      dataService.saveTransactions(all);
+      setTransactions(all);
+      setSelectedTransaction((prev) => (prev?.id === localId ? { ...prev, id: serverId } : prev));
+    } else if (kind === 'pocket') {
+      const allPkts = dataService.getPockets().map((p) => (p.id === localId ? { ...p, id: serverId } : p));
+      dataService.savePockets(allPkts);
+      setPockets(allPkts);
+      setSelectedPocket((prev) => (prev?.id === localId ? { ...prev, id: serverId } : prev));
+    } else if (kind === 'card') {
+      const allCards = dataService.getCards().map((c) => (c.id === localId ? { ...c, id: serverId } : c));
+      dataService.saveCards(allCards);
+      setCards(allCards);
+    } else if (kind === 'debt') {
+      const allDebts = dataService.getDebts().map((d) => (d.id === localId ? { ...d, id: serverId } : d));
+      dataService.saveDebts(allDebts);
+      setDebts(allDebts);
+    } else if (kind === 'asset') {
+      const allAssets = dataService.getAssets().map((a) => (a.id === localId ? { ...a, id: serverId } : a));
+      dataService.saveAssets(allAssets);
+      setAssets(allAssets);
+    } else if (kind === 'note') {
+      const allNotes = dataService.getNotes().map((n) => (n.id === localId ? { ...n, id: serverId } : n));
+      dataService.saveNotes(allNotes);
+      setNotes(allNotes);
+    } else if (kind === 'wish') {
+      const allWishes = dataService.getWishlists().map((w) => (w.id === localId ? { ...w, id: serverId } : w));
+      dataService.saveWishlists(allWishes);
+      setWishlists(allWishes);
+    }
+  };
+
+  const applyServerPockets = (serverPockets: Pocket[]) => {
+    if (!serverPockets || serverPockets.length === 0) return;
+    // Preserve local pocket ordering if present
+    const localPockets = dataService.getPockets();
+    const orderMap = new Map(localPockets.map((p, idx) => [p.id, p.order ?? idx]));
+    const merged = [...serverPockets].sort(
+      (a, b) => (orderMap.get(a.id) ?? 9999) - (orderMap.get(b.id) ?? 9999)
+    );
+    dataService.savePockets(merged);
+    setPockets(merged);
+    updateUser(dataService.getUser());
+  };
 
   const setActiveTab = useCallback((tab: NavTab) => {
     setActiveTabState((prev) => {
@@ -148,36 +226,24 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     }
     return handled;
   }, [activeTab]);
-  const [activeModal, setActiveModal] = useState<string | null>(null);
 
   const setBalanceCardColor = useCallback((color: string) => {
     setBalanceCardColorState(color);
     dataService.saveBalanceCardColor(color);
   }, []);
-  const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
-  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const isRemoteAccount = Boolean(user?.email && user.email !== 'smith@example.com');
 
   const syncFromSupabase = useCallback(async () => {
-    if (!isSupabaseConfigured) return;
+    if (!user?.email || user.email === 'smith@example.com') return;
     try {
-      const { data: { user: authUser } } = await supabase.auth.getUser();
-      if (!authUser) return;
+      const payload = await SupabaseService.syncAll();
+      if (!payload) return;
 
-      const [sbPockets, sbTx, sbCards, sbDebts, sbAssets, sbBudgets, sbNotes, sbWishlists] = await Promise.all([
-        SupabaseService.getPockets(),
-        SupabaseService.getTransactions(),
-        SupabaseService.getCards(),
-        SupabaseService.getDebts(),
-        SupabaseService.getAssets(),
-        SupabaseService.getBudgets(),
-        SupabaseService.getNotes(),
-        SupabaseService.getWishlists(),
-      ]);
-
-      // If pockets fetched from Supabase, use them directly without forcing starter pockets
-      const activePockets = sbPockets || [];
+      const activePockets = payload.pockets || [];
       setPockets(activePockets);
-      const mappedSbTx = (sbTx || [])
+
+      const mappedTx = (payload.transactions || [])
         .map((t) => ({
           ...t,
           dateGroup: computeTxDateGroup(t.date),
@@ -187,24 +253,24 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           const timeB = b.timestamp || (b.date ? new Date(`${b.date} ${b.time || '00:00'}`).getTime() : 0);
           return timeB - timeA;
         });
-      setTransactions(mappedSbTx);
-      setCards(sbCards || []);
-      setDebts(sbDebts || []);
-      setAssets(sbAssets || []);
-      setBudgets(sbBudgets || []);
-      setNotes(sbNotes || []);
-      setWishlists(sbWishlists || []);
+
+      setTransactions(mappedTx);
+      setCards(payload.cards || []);
+      setDebts(payload.debts || []);
+      setAssets(payload.assets || []);
+      setBudgets(payload.budgets || []);
+      setNotes(payload.notes || []);
+      setWishlists(payload.wishlists || []);
 
       dataService.savePockets(activePockets);
-      dataService.saveTransactions(mappedSbTx);
-      dataService.saveCards(sbCards || []);
-      dataService.saveDebts(sbDebts || []);
-      dataService.saveAssets(sbAssets || []);
-      dataService.saveBudgets(sbBudgets || []);
-      dataService.saveNotes(sbNotes || []);
-      dataService.saveWishlists(sbWishlists || []);
+      dataService.saveTransactions(mappedTx);
+      dataService.saveCards(payload.cards || []);
+      dataService.saveDebts(payload.debts || []);
+      dataService.saveAssets(payload.assets || []);
+      dataService.saveBudgets(payload.budgets || []);
+      dataService.saveNotes(payload.notes || []);
+      dataService.saveWishlists(payload.wishlists || []);
 
-      // Ensure user profile balance strictly matches sum of active liquid pockets
       const totalPocketsBalance = activePockets.reduce((sum, p) => sum + p.balance, 0);
       const liquidPocketsBalance = activePockets.filter((p) => !p.isAsset).reduce((sum, p) => sum + p.balance, 0);
       const curUser = dataService.getUser();
@@ -213,12 +279,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       dataService.saveUser(curUser);
       updateUser(curUser);
     } catch (err) {
-      console.warn('Sync from Supabase:', err);
+      console.warn('Sync from server:', err);
     }
-  }, []);
+  }, [user?.email]);
 
   useEffect(() => {
-    // 0. If user is logged out, clear memory state cleanly
     if (!user?.email) {
       setTransactions([]);
       setCards([]);
@@ -231,47 +296,35 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // 1. Sync with persistent local data
-    const isDemo = user?.email === 'smith@example.com';
+    const isDemo = user.email === 'smith@example.com';
     const loadedTx = dataService.getTransactions();
-    setTransactions(loadedTx !== null && loadedTx !== undefined ? loadedTx : (isDemo ? INITIAL_TRANSACTIONS : []));
+    setTransactions(loadedTx !== null && loadedTx !== undefined ? loadedTx : isDemo ? INITIAL_TRANSACTIONS : []);
 
     const loadedCards = dataService.getCards();
-    setCards(loadedCards !== null && loadedCards !== undefined ? loadedCards : (isDemo ? INITIAL_CARDS : []));
+    setCards(loadedCards !== null && loadedCards !== undefined ? loadedCards : isDemo ? INITIAL_CARDS : []);
 
     const loadedPockets = dataService.getPockets();
-    setPockets(loadedPockets !== null && loadedPockets !== undefined ? loadedPockets : (isDemo ? INITIAL_POCKETS : []));
+    setPockets(loadedPockets !== null && loadedPockets !== undefined ? loadedPockets : isDemo ? INITIAL_POCKETS : []);
 
     const loadedDebts = dataService.getDebts();
-    setDebts(loadedDebts !== null && loadedDebts !== undefined ? loadedDebts : (isDemo ? INITIAL_DEBTS : []));
+    setDebts(loadedDebts !== null && loadedDebts !== undefined ? loadedDebts : isDemo ? INITIAL_DEBTS : []);
 
     const loadedAssets = dataService.getAssets();
-    setAssets(loadedAssets !== null && loadedAssets !== undefined ? loadedAssets : (isDemo ? INITIAL_ASSETS : []));
+    setAssets(loadedAssets !== null && loadedAssets !== undefined ? loadedAssets : isDemo ? INITIAL_ASSETS : []);
 
     const loadedBudgets = dataService.getBudgets();
-    setBudgets(loadedBudgets !== null && loadedBudgets !== undefined ? loadedBudgets : (isDemo ? INITIAL_BUDGETS : []));
+    setBudgets(loadedBudgets !== null && loadedBudgets !== undefined ? loadedBudgets : isDemo ? INITIAL_BUDGETS : []);
 
     const loadedNotes = dataService.getNotes();
-    setNotes(loadedNotes !== null && loadedNotes !== undefined ? loadedNotes : (isDemo ? INITIAL_NOTES : []));
+    setNotes(loadedNotes !== null && loadedNotes !== undefined ? loadedNotes : isDemo ? INITIAL_NOTES : []);
 
     const loadedWishlists = dataService.getWishlists();
-    setWishlists(loadedWishlists !== null && loadedWishlists !== undefined ? loadedWishlists : (isDemo ? INITIAL_WISHLISTS : []));
+    setWishlists(loadedWishlists !== null && loadedWishlists !== undefined ? loadedWishlists : isDemo ? INITIAL_WISHLISTS : []);
 
     setBalanceCardColorState(dataService.getBalanceCardColor());
 
-    // 2. Fetch from Supabase if user is signed in
-    syncFromSupabase();
-
-    // 3. Listen to Supabase auth events
-    if (isSupabaseConfigured) {
-      const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
-        if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
-          syncFromSupabase();
-        }
-      });
-      return () => {
-        subscription.unsubscribe();
-      };
+    if (!isDemo) {
+      syncFromSupabase();
     }
   }, [user?.email, syncFromSupabase]);
 
@@ -294,6 +347,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     });
     const dateGroup = computeTxDateGroup(txDate);
     const txTimestamp = new Date(`${txDate}T${now.toTimeString().split(' ')[0]}`).getTime() || Date.now();
+    const iconName = getCategoryIconName(tx.category, tx.type);
 
     const newTx = dataService.addTransaction({
       title: tx.title,
@@ -307,77 +361,41 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       note: tx.note || '',
       cardNumber: user.cardNumberMask,
       pocketId: tx.pocketId,
-      iconName:
-        tx.category === 'shopping'
-          ? 'ShoppingBag'
-          : tx.category === 'bill'
-          ? 'Wifi'
-          : tx.category === 'salary'
-          ? 'ArrowDownLeft'
-          : tx.category === 'travel'
-          ? 'Car'
-          : tx.category === 'investment'
-          ? 'Building2'
-          : tx.category === 'food'
-          ? 'Burger'
-          : tx.category === 'health'
-          ? 'Heart'
-          : tx.category === 'education'
-          ? 'GraduationCap'
-          : tx.category === 'entertainment'
-          ? 'Film'
-          : tx.category === 'family'
-          ? 'Home'
-          : tx.category === 'gift'
-          ? 'Gift'
-          : tx.category === 'transfer'
-          ? 'ArrowRightLeft'
-          : tx.type === 'income'
-          ? 'ArrowDownLeft'
-          : 'ArrowUpRight',
+      iconName,
     });
 
-    const updatedPockets = dataService.getPockets();
     setTransactions(dataService.getTransactions());
-    setPockets(updatedPockets);
+    setPockets(dataService.getPockets());
     updateUser(dataService.getUser());
 
-    if (isSupabaseConfigured) {
-      SupabaseService.createTransaction({
-        title: tx.title,
-        category: tx.category,
-        amount: tx.amount,
-        type: tx.type,
-        date: newTx.date,
-        dateGroup: newTx.dateGroup,
-        time: newTx.time,
-        timestamp: newTx.timestamp,
-        iconName: newTx.iconName,
-        cardNumber: newTx.cardNumber,
-        note: tx.note,
-        pocketId: newTx.pocketId,
-        pocketName: newTx.pocketName,
-      })
-        .then((createdSbTx) => {
-          if (createdSbTx) {
-            const allTx = dataService.getTransactions();
-            const target = allTx.find((t) => t.id === newTx.id);
-            if (target) {
-              target.id = createdSbTx.id;
-              dataService.saveTransactions(allTx);
-              setTransactions([...allTx]);
-            }
-          }
-        })
-        .catch(console.error);
-
-      // Immediately sync the updated pocket's balance to Supabase
-      if (newTx.pocketId) {
-        const affectedPocket = updatedPockets.find((p) => p.id === newTx.pocketId);
-        if (affectedPocket) {
-          SupabaseService.updatePocket(newTx.pocketId, { balance: affectedPocket.balance }).catch(console.error);
+    if (isRemoteAccount) {
+      const creationPromise = (async () => {
+        const resolvedPocketId = newTx.pocketId ? await resolveServerId(newTx.pocketId) : undefined;
+        const result = await SupabaseService.createTransaction({
+          title: newTx.title,
+          category: newTx.category,
+          amount: newTx.amount,
+          type: newTx.type,
+          date: newTx.date,
+          dateGroup: newTx.dateGroup,
+          time: newTx.time,
+          timestamp: newTx.timestamp,
+          iconName: newTx.iconName,
+          cardNumber: newTx.cardNumber,
+          note: newTx.note,
+          pocketId: resolvedPocketId,
+          pocketName: newTx.pocketName,
+        });
+        if (result?.transaction) {
+          replaceLocalIdInState(newTx.id, result.transaction.id, 'tx');
+          if (result.pockets) applyServerPockets(result.pockets);
+          return result.transaction.id;
         }
-      }
+        return null;
+      })();
+
+      pendingCreationRef.current.set(newTx.id, creationPromise);
+      creationPromise.finally(() => pendingCreationRef.current.delete(newTx.id));
     }
 
     return newTx;
@@ -385,68 +403,66 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const updateTransaction = (
     id: string,
-    updates: Partial<Omit<Transaction, 'id' | 'timestamp'>>
+    updates: Partial<Omit<Transaction, 'id'>>
   ): Transaction | null => {
-    const prevTx = dataService.getTransactions().find((t) => t.id === id);
-    const prevPockets = dataService.getPockets();
-    const oldTransferPockets = prevTx && prevTx.category === 'transfer'
-      ? dataService.resolveTransferPockets(prevTx, prevPockets)
-      : { sourcePocket: undefined, destPocket: undefined };
-
     const updated = dataService.updateTransaction(id, updates);
-    if (updated) {
-      const updatedPockets = dataService.getPockets();
-      setTransactions(dataService.getTransactions());
-      setPockets(updatedPockets);
-      updateUser(dataService.getUser());
-      if (isSupabaseConfigured) {
-        SupabaseService.updateTransaction(id, updates).catch(console.error);
-        const affectedPocketIds = new Set<string>();
-        if (prevTx?.pocketId) affectedPocketIds.add(prevTx.pocketId);
-        if (updated.pocketId) affectedPocketIds.add(updated.pocketId);
-        if (oldTransferPockets.sourcePocket?.id) affectedPocketIds.add(oldTransferPockets.sourcePocket.id);
-        if (oldTransferPockets.destPocket?.id) affectedPocketIds.add(oldTransferPockets.destPocket.id);
-        if (updated.recipient) affectedPocketIds.add(updated.recipient);
+    if (!updated) return null;
 
-        affectedPocketIds.forEach((pktId) => {
-          const pkt = updatedPockets.find((p) => p.id === pktId);
-          if (pkt) {
-            SupabaseService.updatePocket(pktId, { balance: pkt.balance }).catch(console.error);
-          }
+    setTransactions(dataService.getTransactions());
+    setPockets(dataService.getPockets());
+    updateUser(dataService.getUser());
+
+    if (isRemoteAccount) {
+      (async () => {
+        const serverId = await resolveServerId(id);
+        const serverPocketId = updated.pocketId ? await resolveServerId(updated.pocketId) : undefined;
+        const serverRecipientId =
+          updated.category === 'transfer' && updated.recipient
+            ? await resolveServerId(updated.recipient)
+            : undefined;
+
+        const res = await SupabaseService.updateTransaction(serverId, {
+          ...updates,
+          title: updated.title,
+          category: updated.category,
+          amount: updated.amount,
+          type: updated.type,
+          date: updated.date,
+          dateGroup: updated.dateGroup,
+          timestamp: updated.timestamp,
+          iconName: updated.iconName,
+          pocketId: serverPocketId,
+          pocketName: updated.pocketName,
+          recipient: serverRecipientId,
+          note: updated.note,
         });
-      }
+        if (res?.pockets) {
+          applyServerPockets(res.pockets);
+        }
+      })().catch(console.error);
     }
+
     return updated;
   };
 
   const deleteTransaction = (id: string): boolean => {
-    const existingTx = dataService.getTransactions().find((t) => t.id === id);
-    const prevPockets = dataService.getPockets();
-    const transferPockets = existingTx && existingTx.category === 'transfer'
-      ? dataService.resolveTransferPockets(existingTx, prevPockets)
-      : { sourcePocket: undefined, destPocket: undefined };
-
     const ok = dataService.deleteTransaction(id);
-    if (ok) {
-      const updatedPockets = dataService.getPockets();
-      setTransactions(dataService.getTransactions());
-      setPockets(updatedPockets);
-      updateUser(dataService.getUser());
-      if (isSupabaseConfigured) {
-        SupabaseService.deleteTransaction(id).catch(console.error);
-        const affectedPocketIds = new Set<string>();
-        if (existingTx?.pocketId) affectedPocketIds.add(existingTx.pocketId);
-        if (transferPockets.sourcePocket?.id) affectedPocketIds.add(transferPockets.sourcePocket.id);
-        if (transferPockets.destPocket?.id) affectedPocketIds.add(transferPockets.destPocket.id);
+    if (!ok) return false;
 
-        affectedPocketIds.forEach((pktId) => {
-          const pkt = updatedPockets.find((p) => p.id === pktId);
-          if (pkt) {
-            SupabaseService.updatePocket(pktId, { balance: pkt.balance }).catch(console.error);
-          }
-        });
-      }
+    setTransactions(dataService.getTransactions());
+    setPockets(dataService.getPockets());
+    updateUser(dataService.getUser());
+
+    if (isRemoteAccount) {
+      (async () => {
+        const serverId = await resolveServerId(id);
+        const res = await SupabaseService.deleteTransaction(serverId);
+        if (res?.pockets) {
+          applyServerPockets(res.pockets);
+        }
+      })().catch(console.error);
     }
+
     return ok;
   };
 
@@ -454,8 +470,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     const newCard = dataService.addCard(cardData);
     setCards(dataService.getCards());
     updateUser(dataService.getUser());
-    if (isSupabaseConfigured) {
-      SupabaseService.createCard(cardData).catch(console.error);
+    if (isRemoteAccount) {
+      const p = SupabaseService.createCard(cardData).then((sbCard) => {
+        if (sbCard) {
+          replaceLocalIdInState(newCard.id, sbCard.id, 'card');
+          return sbCard.id;
+        }
+        return null;
+      });
+      pendingCreationRef.current.set(newCard.id, p);
+      p.finally(() => pendingCreationRef.current.delete(newCard.id));
     }
     return newCard;
   };
@@ -465,8 +489,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     if (updated) {
       setCards(dataService.getCards());
       updateUser(dataService.getUser());
-      if (isSupabaseConfigured) {
-        SupabaseService.updateCard(id, updates).catch(console.error);
+      if (isRemoteAccount) {
+        resolveServerId(id)
+          .then((sid) => SupabaseService.updateCard(sid, updates))
+          .catch(console.error);
       }
     }
     return updated;
@@ -477,8 +503,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     if (ok) {
       setCards(dataService.getCards());
       updateUser(dataService.getUser());
-      if (isSupabaseConfigured) {
-        SupabaseService.deleteCard(id).catch(console.error);
+      if (isRemoteAccount) {
+        resolveServerId(id)
+          .then((sid) => SupabaseService.deleteCard(sid))
+          .catch(console.error);
       }
     }
     return ok;
@@ -488,42 +516,64 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     dataService.setDefaultCard(id);
     setCards(dataService.getCards());
     updateUser(dataService.getUser());
-    if (isSupabaseConfigured) {
-      SupabaseService.updateCard(id, { isDefault: true }).catch(console.error);
+    if (isRemoteAccount) {
+      resolveServerId(id)
+        .then((sid) => SupabaseService.updateCard(sid, { isDefault: true }))
+        .catch(console.error);
     }
   };
 
   const addPocket = (pocketData: Omit<Pocket, 'id' | 'createdAt'>): Pocket => {
     const created = dataService.addPocket(pocketData);
-    setPockets(dataService.getPockets());
-    setTransactions(dataService.getTransactions());
-    updateUser(dataService.getUser());
-    if (isSupabaseConfigured) {
-      SupabaseService.createPocket(pocketData).then((sbPkt) => {
-        if (sbPkt) {
-          // Sync ID if generated by Supabase into both React state and localStorage
-          const allPockets = dataService.getPockets().map((p) => (p.id === created.id ? { ...p, id: sbPkt.id } : p));
-          dataService.savePockets(allPockets);
-          setPockets(allPockets);
-        }
-      }).catch(console.error);
+    const localTxs = dataService.getTransactions();
+    const initialLocalTx =
+      pocketData.balance > 0
+        ? localTxs.find((t) => t.pocketId === created.id && t.title.startsWith('Setoran Awal:'))
+        : undefined;
 
-      if (pocketData.balance > 0) {
-        SupabaseService.createTransaction({
-          title: `Setoran Awal: ${created.name}`,
-          category: 'other',
-          amount: created.balance,
-          type: 'income',
-          date: getLocalDateString(),
-          dateGroup: computeTxDateGroup(getLocalDateString()),
-          time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-          timestamp: Date.now(),
-          note: `Saldo awal pembukaan kantong ${created.name}`,
-          pocketId: created.id,
-          pocketName: created.name,
-        }).catch(console.error);
-      }
+    setPockets(dataService.getPockets());
+    setTransactions(localTxs);
+    updateUser(dataService.getUser());
+
+    if (isRemoteAccount) {
+      const p = SupabaseService.createPocket(
+        pocketData,
+        initialLocalTx
+          ? {
+              title: initialLocalTx.title,
+              category: initialLocalTx.category,
+              amount: initialLocalTx.amount,
+              type: initialLocalTx.type,
+              date: initialLocalTx.date,
+              dateGroup: initialLocalTx.dateGroup,
+              time: initialLocalTx.time,
+              timestamp: initialLocalTx.timestamp,
+              iconName: initialLocalTx.iconName || 'ArrowDownLeft',
+              note: initialLocalTx.note,
+            }
+          : undefined
+      ).then((res) => {
+        if (res?.pocket) {
+          replaceLocalIdInState(created.id, res.pocket.id, 'pocket');
+          if (initialLocalTx && res.transaction) {
+            // Update local tx ID and pocketId cleanly
+            const allTx = dataService.getTransactions().map((t) =>
+              t.id === initialLocalTx.id
+                ? { ...t, id: res.transaction!.id, pocketId: res.pocket.id }
+                : t
+            );
+            dataService.saveTransactions(allTx);
+            setTransactions(allTx);
+            idMapRef.current.set(initialLocalTx.id, res.transaction.id);
+          }
+          return res.pocket.id;
+        }
+        return null;
+      });
+      pendingCreationRef.current.set(created.id, p);
+      p.finally(() => pendingCreationRef.current.delete(created.id));
     }
+
     return created;
   };
 
@@ -534,8 +584,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       if (selectedPocket && selectedPocket.id === id) {
         setSelectedPocket(updated);
       }
-      if (isSupabaseConfigured) {
-        SupabaseService.updatePocket(id, updates).catch(console.error);
+      if (isRemoteAccount) {
+        resolveServerId(id)
+          .then((sid) => SupabaseService.updatePocket(sid, updates))
+          .catch(console.error);
       }
     }
     return updated;
@@ -551,8 +603,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       if (selectedPocket && selectedPocket.id === id) {
         setSelectedPocket(null);
       }
-      if (isSupabaseConfigured) {
-        SupabaseService.deletePocket(id, target?.name).catch(console.error);
+      if (isRemoteAccount) {
+        resolveServerId(id)
+          .then((sid) => SupabaseService.deletePocket(sid, target?.name))
+          .catch(console.error);
       }
     }
     return ok;
@@ -565,32 +619,62 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const transferToPocket = (pocketId: string, amount: number): boolean => {
+    const prevIds = new Set(dataService.getTransactions().map((t) => t.id));
     const ok = dataService.transferToPocket(pocketId, amount);
     if (ok) {
       const updatedPockets = dataService.getPockets();
+      const updatedTxs = dataService.getTransactions();
+      const createdTx = updatedTxs.find((t) => !prevIds.has(t.id));
       setPockets(updatedPockets);
-      setTransactions(dataService.getTransactions());
+      setTransactions(updatedTxs);
       updateUser(dataService.getUser());
       const updatedSelected = updatedPockets.find((p) => p.id === pocketId) || null;
       setSelectedPocket(updatedSelected);
-      if (isSupabaseConfigured && updatedSelected) {
-        SupabaseService.updatePocket(pocketId, { balance: updatedSelected.balance }).catch(console.error);
+
+      if (isRemoteAccount && createdTx) {
+        resolveServerId(pocketId)
+          .then((sid) =>
+            SupabaseService.createTransaction({
+              ...createdTx,
+              pocketId: sid,
+            })
+          )
+          .then((res) => {
+            if (res?.transaction) replaceLocalIdInState(createdTx.id, res.transaction.id, 'tx');
+            if (res?.pockets) applyServerPockets(res.pockets);
+          })
+          .catch(console.error);
       }
     }
     return ok;
   };
 
   const withdrawFromPocket = (pocketId: string, amount: number): boolean => {
+    const prevIds = new Set(dataService.getTransactions().map((t) => t.id));
     const ok = dataService.withdrawFromPocket(pocketId, amount);
     if (ok) {
       const updatedPockets = dataService.getPockets();
+      const updatedTxs = dataService.getTransactions();
+      const createdTx = updatedTxs.find((t) => !prevIds.has(t.id));
       setPockets(updatedPockets);
-      setTransactions(dataService.getTransactions());
+      setTransactions(updatedTxs);
       updateUser(dataService.getUser());
       const updatedSelected = updatedPockets.find((p) => p.id === pocketId) || null;
       setSelectedPocket(updatedSelected);
-      if (isSupabaseConfigured && updatedSelected) {
-        SupabaseService.updatePocket(pocketId, { balance: updatedSelected.balance }).catch(console.error);
+
+      if (isRemoteAccount && createdTx) {
+        resolveServerId(pocketId)
+          .then((sid) =>
+            SupabaseService.createTransaction({
+              ...createdTx,
+              pocketId: sid,
+            })
+          )
+          .then((res) => {
+            if (res?.transaction) replaceLocalIdInState(createdTx.id, res.transaction.id, 'tx');
+            if (res?.pockets) applyServerPockets(res.pockets);
+          })
+          .catch(console.error);
       }
     }
     return ok;
@@ -604,20 +688,22 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     date?: string
   ): boolean => {
     const tx = dataService.transferBetweenPockets(fromPocketId, toPocketId, amount, note, date);
-    if (tx) {
-      const updatedPockets = dataService.getPockets();
-      setPockets(updatedPockets);
-      const updatedTransactions = dataService.getTransactions();
-      setTransactions(updatedTransactions);
-      const updatedSelected = updatedPockets.find((p) => p.id === fromPocketId) || null;
-      setSelectedPocket(updatedSelected);
-      if (isSupabaseConfigured) {
-        const p1 = updatedPockets.find((p) => p.id === fromPocketId);
-        const p2 = updatedPockets.find((p) => p.id === toPocketId);
-        if (p1) SupabaseService.updatePocket(fromPocketId, { balance: p1.balance }).catch(console.error);
-        if (p2) SupabaseService.updatePocket(toPocketId, { balance: p2.balance }).catch(console.error);
+    if (!tx) return false;
 
-        SupabaseService.createTransaction({
+    const updatedPockets = dataService.getPockets();
+    setPockets(updatedPockets);
+    setTransactions(dataService.getTransactions());
+    updateUser(dataService.getUser());
+    const updatedSelected = updatedPockets.find((p) => p.id === fromPocketId) || null;
+    setSelectedPocket(updatedSelected);
+
+    if (isRemoteAccount) {
+      const creationPromise = (async () => {
+        const [srcId, dstId] = await Promise.all([
+          resolveServerId(fromPocketId),
+          resolveServerId(toPocketId),
+        ]);
+        const res = await SupabaseService.createTransaction({
           title: tx.title,
           category: tx.category,
           amount: tx.amount,
@@ -628,33 +714,27 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           timestamp: tx.timestamp,
           iconName: tx.iconName,
           note: tx.note,
-          pocketId: tx.pocketId,
+          pocketId: srcId,
           pocketName: tx.pocketName,
-          recipient: tx.recipient,
-        })
-          .then((sbTx) => {
-            if (sbTx) {
-              const allTx = dataService.getTransactions();
-              const target = allTx.find((t) => t.id === tx.id);
-              if (target) {
-                target.id = sbTx.id;
-                dataService.saveTransactions(allTx);
-                setTransactions([...allTx]);
-              }
-            }
-          })
-          .catch(console.error);
-      }
-      return true;
+          recipient: dstId,
+        });
+        if (res?.transaction) {
+          replaceLocalIdInState(tx.id, res.transaction.id, 'tx');
+          if (res.pockets) applyServerPockets(res.pockets);
+          return res.transaction.id;
+        }
+        return null;
+      })();
+
+      pendingCreationRef.current.set(tx.id, creationPromise);
+      creationPromise.finally(() => pendingCreationRef.current.delete(tx.id));
     }
-    return false;
+
+    return true;
   };
 
   const transferMoney = (recipient: string, amount: number, note?: string): boolean => {
-    if (amount <= 0 || amount > user.balance) {
-      return false;
-    }
-
+    if (amount <= 0 || amount > user.balance) return false;
     addTransaction({
       title: `Transfer to ${recipient}`,
       category: 'transfer',
@@ -663,21 +743,21 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       pocketId: pockets[0]?.id,
       note: note || `Fund transfer to ${recipient}`,
     });
-
     return true;
   };
 
   const withdrawMoney = (amount: number, bankName: string = 'Bank Account'): boolean => {
-    if (amount <= 0 || amount > user.totalBalance) {
+    const primaryPocket = pockets.find((p) => !p.isAsset) || pockets[0];
+    if (amount <= 0 || !primaryPocket || amount > primaryPocket.balance) {
       return false;
     }
 
     addTransaction({
       title: `Withdraw to ${bankName}`,
-      category: 'transfer',
+      category: 'other',
       amount,
       type: 'expense',
-      pocketId: pockets[0]?.id,
+      pocketId: primaryPocket.id,
       note: `Funds withdrawn to linked account`,
     });
 
@@ -687,14 +767,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const addDebt = (debt: Omit<DebtItem, 'id' | 'createdAt'>): DebtItem => {
     const created = dataService.addDebt(debt);
     setDebts(dataService.getDebts());
-    if (isSupabaseConfigured) {
-      SupabaseService.createDebt(debt).then((sbDebt) => {
+    if (isRemoteAccount) {
+      const p = SupabaseService.createDebt(debt).then((sbDebt) => {
         if (sbDebt) {
-          const updatedDebts = dataService.getDebts().map((d) => (d.id === created.id ? { ...d, id: sbDebt.id } : d));
-          dataService.saveDebts(updatedDebts);
-          setDebts(updatedDebts);
+          replaceLocalIdInState(created.id, sbDebt.id, 'debt');
+          return sbDebt.id;
         }
-      }).catch(console.error);
+        return null;
+      });
+      pendingCreationRef.current.set(created.id, p);
+      p.finally(() => pendingCreationRef.current.delete(created.id));
     }
     return created;
   };
@@ -702,6 +784,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const updateDebt = (id: string, updates: Partial<Omit<DebtItem, 'id' | 'createdAt'>>): DebtItem | null => {
     const updated = dataService.updateDebt(id, updates);
     setDebts(dataService.getDebts());
+    if (updated && isRemoteAccount) {
+      resolveServerId(id)
+        .then((sid) => SupabaseService.updateDebt(sid, updates))
+        .catch(console.error);
+    }
     return updated;
   };
 
@@ -709,79 +796,122 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     const res = dataService.deleteDebt(id);
     if (res) {
       setDebts(dataService.getDebts());
-      if (isSupabaseConfigured) {
-        SupabaseService.deleteDebt(id).catch(console.error);
+      if (isRemoteAccount) {
+        resolveServerId(id)
+          .then((sid) => SupabaseService.deleteDebt(sid))
+          .catch(console.error);
       }
     }
     return res;
   };
 
   const payDebtInstallment = (debtId: string, amount: number, pocketId?: string, debtTitle?: string): boolean => {
+    const prevIds = new Set(dataService.getTransactions().map((t) => t.id));
     const success = dataService.payDebtInstallment(debtId, amount, pocketId, debtTitle);
-    if (success) {
-      const updatedDebts = dataService.getDebts();
-      const updatedPockets = dataService.getPockets();
-      setDebts(updatedDebts);
-      setPockets(updatedPockets);
-      setTransactions(dataService.getTransactions());
-      updateUser(dataService.getUser());
-      if (isSupabaseConfigured) {
-        const isManual = !pocketId || pocketId === 'none';
-        const pkt = isManual ? undefined : updatedPockets.find((p) => p.id === pocketId);
-        SupabaseService.payDebtInstallment(debtId, amount, isManual ? undefined : pocketId, pkt?.name).catch(console.error);
-      }
+    if (!success) return false;
+
+    const updatedDebts = dataService.getDebts();
+    const updatedPockets = dataService.getPockets();
+    const updatedTxs = dataService.getTransactions();
+    const createdTx = updatedTxs.find((t) => !prevIds.has(t.id));
+
+    setDebts(updatedDebts);
+    setPockets(updatedPockets);
+    setTransactions(updatedTxs);
+    updateUser(dataService.getUser());
+
+    if (isRemoteAccount) {
+      (async () => {
+        const isManual = !pocketId || pocketId === 'none' || pocketId === 'manual';
+        const [sidDebt, sidPocket] = await Promise.all([
+          resolveServerId(debtId),
+          isManual ? Promise.resolve(undefined) : resolveServerId(pocketId!),
+        ]);
+
+        const res = await SupabaseService.payDebtInstallment(
+          sidDebt,
+          amount,
+          sidPocket,
+          createdTx?.date,
+          createdTx?.time,
+          createdTx?.timestamp
+        );
+        if (res?.transaction && createdTx) {
+          replaceLocalIdInState(createdTx.id, res.transaction.id, 'tx');
+        }
+        if (res?.pockets) {
+          applyServerPockets(res.pockets);
+        }
+      })().catch(console.error);
     }
-    return success;
+
+    return true;
   };
 
   const addAsset = (asset: Omit<AssetItem, 'id' | 'createdAt'>): AssetItem => {
+    const prevIds = new Set(dataService.getTransactions().map((t) => t.id));
     const created = dataService.addAsset(asset);
     setAssets(dataService.getAssets());
+
+    const updatedTxs = dataService.getTransactions();
+    const createdTx = updatedTxs.find((t) => !prevIds.has(t.id));
+
     if (asset.pocketId && asset.pocketId !== 'none') {
       setPockets(dataService.getPockets());
-      setTransactions(dataService.getTransactions());
+      setTransactions(updatedTxs);
       updateUser(dataService.getUser());
     }
-    if (isSupabaseConfigured) {
-      SupabaseService.createAsset(asset).then((sbAsset) => {
+
+    if (isRemoteAccount) {
+      const pAsset = SupabaseService.createAsset(asset).then((sbAsset) => {
         if (sbAsset) {
-          const updatedAssets = dataService.getAssets().map((a) => (a.id === created.id ? { ...a, id: sbAsset.id } : a));
-          dataService.saveAssets(updatedAssets);
-          setAssets(updatedAssets);
+          replaceLocalIdInState(created.id, sbAsset.id, 'asset');
+          return sbAsset.id;
         }
-      }).catch(console.error);
+        return null;
+      });
+      pendingCreationRef.current.set(created.id, pAsset);
+      pAsset.finally(() => pendingCreationRef.current.delete(created.id));
 
-      if (asset.pocketId && asset.pocketId !== 'none') {
-        const pockets = dataService.getPockets();
-        const pkt = pockets.find((p) => p.id === asset.pocketId);
-        const txDate = asset.purchaseDate || getLocalDateString();
-        SupabaseService.createTransaction({
-          title: `Beli Aset: ${asset.name}`,
-          category: 'investment',
-          amount: asset.purchasePrice,
-          type: 'expense',
-          date: txDate,
-          dateGroup: computeTxDateGroup(txDate),
-          time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-          timestamp: Date.now(),
-          note: asset.notes || `Pembelian aset portofolio (${asset.category})`,
-          pocketId: asset.pocketId,
-          pocketName: pkt?.name,
-        }).catch(console.error);
-
-        if (pkt) {
-          SupabaseService.updatePocket(pkt.id, { balance: pkt.balance }).catch(console.error);
-        }
+      if (asset.pocketId && asset.pocketId !== 'none' && createdTx) {
+        const pTx = resolveServerId(asset.pocketId).then((sidPocket) =>
+          SupabaseService.createTransaction({
+            title: createdTx.title,
+            category: createdTx.category,
+            amount: createdTx.amount,
+            type: createdTx.type,
+            date: createdTx.date,
+            dateGroup: createdTx.dateGroup,
+            time: createdTx.time,
+            timestamp: createdTx.timestamp,
+            iconName: createdTx.iconName || 'Building2',
+            note: createdTx.note,
+            pocketId: sidPocket,
+            pocketName: createdTx.pocketName,
+          })
+        ).then((res) => {
+          if (res?.transaction) {
+            replaceLocalIdInState(createdTx.id, res.transaction.id, 'tx');
+            if (res.pockets) applyServerPockets(res.pockets);
+            return res.transaction.id;
+          }
+          return null;
+        });
+        pendingCreationRef.current.set(createdTx.id, pTx);
+        pTx.finally(() => pendingCreationRef.current.delete(createdTx.id));
       }
     }
+
     return created;
   };
 
   const updateAsset = (id: string, updates: Partial<Omit<AssetItem, 'id' | 'createdAt'>>): AssetItem | null => {
     const updated = dataService.updateAsset(id, updates);
     setAssets(dataService.getAssets());
-    if (isSupabaseConfigured) {
-      SupabaseService.updateAsset(id, updates).catch(console.error);
+    if (isRemoteAccount) {
+      resolveServerId(id)
+        .then((sid) => SupabaseService.updateAsset(sid, updates))
+        .catch(console.error);
     }
     return updated;
   };
@@ -790,8 +920,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     const res = dataService.deleteAsset(id);
     if (res) {
       setAssets(dataService.getAssets());
-      if (isSupabaseConfigured) {
-        SupabaseService.deleteAsset(id).catch(console.error);
+      if (isRemoteAccount) {
+        resolveServerId(id)
+          .then((sid) => SupabaseService.deleteAsset(sid))
+          .catch(console.error);
       }
     }
     return res;
@@ -800,7 +932,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const setCategoryBudget = (category: Transaction['category'], monthlyLimit: number): CategoryBudget => {
     const res = dataService.setCategoryBudget(category, monthlyLimit);
     setBudgets(dataService.getBudgets());
-    if (isSupabaseConfigured) {
+    if (isRemoteAccount) {
       SupabaseService.saveBudget(category, monthlyLimit).catch(console.error);
     }
     return res;
@@ -808,19 +940,28 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const deleteCategoryBudget = (category: Transaction['category']): boolean => {
     const res = dataService.deleteCategoryBudget(category);
-    if (res) setBudgets(dataService.getBudgets());
+    if (res) {
+      setBudgets(dataService.getBudgets());
+      if (isRemoteAccount) {
+        SupabaseService.deleteBudget(category).catch(console.error);
+      }
+    }
     return res;
   };
 
   const addNote = (note: Omit<NoteItem, 'id' | 'createdAt'>): NoteItem => {
     const newNote = dataService.addNote(note);
     setNotes(dataService.getNotes());
-    if (isSupabaseConfigured) {
-      SupabaseService.createNote(note).then((sbNote) => {
+    if (isRemoteAccount) {
+      const p = SupabaseService.createNote(note).then((sbNote) => {
         if (sbNote) {
-          setNotes((prev) => prev.map((n) => (n.id === newNote.id ? { ...n, id: sbNote.id } : n)));
+          replaceLocalIdInState(newNote.id, sbNote.id, 'note');
+          return sbNote.id;
         }
-      }).catch(console.error);
+        return null;
+      });
+      pendingCreationRef.current.set(newNote.id, p);
+      p.finally(() => pendingCreationRef.current.delete(newNote.id));
     }
     return newNote;
   };
@@ -829,8 +970,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     const res = dataService.updateNote(id, updates);
     if (res) {
       setNotes(dataService.getNotes());
-      if (isSupabaseConfigured) {
-        SupabaseService.updateNote(id, updates).catch(console.error);
+      if (isRemoteAccount) {
+        resolveServerId(id)
+          .then((sid) => SupabaseService.updateNote(sid, updates))
+          .catch(console.error);
       }
     }
     return res;
@@ -840,8 +983,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     const res = dataService.deleteNote(id);
     if (res) {
       setNotes(dataService.getNotes());
-      if (isSupabaseConfigured) {
-        SupabaseService.deleteNote(id).catch(console.error);
+      if (isRemoteAccount) {
+        resolveServerId(id)
+          .then((sid) => SupabaseService.deleteNote(sid))
+          .catch(console.error);
       }
     }
     return res;
@@ -850,12 +995,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const addWishlistItem = (item: Omit<WishlistItem, 'id' | 'createdAt'>): WishlistItem => {
     const newItem = dataService.addWishlistItem(item);
     setWishlists((prev) => [newItem, ...prev.filter((w) => w.id !== newItem.id)]);
-    if (isSupabaseConfigured) {
-      SupabaseService.createWishlist(item).then((sbWish) => {
+    if (isRemoteAccount) {
+      const p = SupabaseService.createWishlist(item).then((sbWish) => {
         if (sbWish) {
-          setWishlists((prev) => prev.map((w) => (w.id === newItem.id ? { ...w, id: sbWish.id } : w)));
+          replaceLocalIdInState(newItem.id, sbWish.id, 'wish');
+          return sbWish.id;
         }
-      }).catch(console.error);
+        return null;
+      });
+      pendingCreationRef.current.set(newItem.id, p);
+      p.finally(() => pendingCreationRef.current.delete(newItem.id));
     }
     return newItem;
   };
@@ -863,8 +1012,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const updateWishlistItem = (id: string, updates: Partial<Omit<WishlistItem, 'id' | 'createdAt'>>): WishlistItem | null => {
     const res = dataService.updateWishlistItem(id, updates);
     setWishlists((prev) => prev.map((w) => (w.id === id ? { ...w, ...updates } : w)));
-    if (isSupabaseConfigured) {
-      SupabaseService.updateWishlist(id, updates).catch(console.error);
+    if (isRemoteAccount) {
+      resolveServerId(id)
+        .then((sid) => SupabaseService.updateWishlist(sid, updates))
+        .catch(console.error);
     }
     return res;
   };
@@ -872,8 +1023,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const deleteWishlistItem = (id: string): boolean => {
     dataService.deleteWishlistItem(id);
     setWishlists((prev) => prev.filter((w) => w.id !== id));
-    if (isSupabaseConfigured) {
-      SupabaseService.deleteWishlist(id).catch(console.error);
+    if (isRemoteAccount) {
+      resolveServerId(id)
+        .then((sid) => SupabaseService.deleteWishlist(sid))
+        .catch(console.error);
     }
     return true;
   };

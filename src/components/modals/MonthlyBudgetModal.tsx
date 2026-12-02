@@ -38,7 +38,7 @@ export const MonthlyBudgetModal: React.FC = () => {
   const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
   const currentMonthExpenses = transactions.filter((tx) => {
-    return tx.type === 'expense' && tx.date.startsWith(currentMonthStr);
+    return tx.type === 'expense' && tx.category !== 'transfer' && tx.date?.startsWith(currentMonthStr);
   });
 
   // Calculate actual spending per category
@@ -57,9 +57,12 @@ export const MonthlyBudgetModal: React.FC = () => {
     { id: 'investment', nameId: 'Investasi', nameEn: 'Investment', icon: Building2 },
   ];
 
-  // Overall totals
+  // Overall totals (only count categories that have an active budget limit)
+  const budgetedCategories = new Set(budgets.filter((b) => b.monthlyLimit > 0).map((b) => b.category));
   const totalBudgetLimit = budgets.reduce((sum, b) => sum + b.monthlyLimit, 0);
-  const totalActualSpent = Object.values(spendingByCategory).reduce((sum, val) => sum + val, 0);
+  const totalActualSpent = Object.entries(spendingByCategory)
+    .filter(([cat]) => budgetedCategories.has(cat as Transaction['category']))
+    .reduce((sum, [, val]) => sum + val, 0);
   const totalRemaining = Math.max(0, totalBudgetLimit - totalActualSpent);
   const totalPercent = totalBudgetLimit > 0 ? Math.min(100, Math.round((totalActualSpent / totalBudgetLimit) * 100)) : 0;
 
