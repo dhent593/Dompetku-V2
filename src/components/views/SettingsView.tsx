@@ -14,6 +14,7 @@ import {
   Check,
   Globe,
   RotateCcw,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useFinance } from '@/context/FinanceContext';
@@ -189,6 +190,27 @@ export const SettingsView: React.FC = () => {
               <Headphones className="w-5 h-5 stroke-[2]" />
             </div>
             <span className="text-sm font-semibold text-slate-900 dark:text-white tracking-tight">{t('help_support')}</span>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#687593] stroke-[2]" />
+        </button>
+
+        {/* Import Excel / CSV Data */}
+        <button
+          onClick={() => setActiveModal('importData')}
+          className="flex items-center justify-between p-4 rounded-[20px] bg-white dark:bg-[#141824] active:scale-[0.99] transition-all cursor-pointer shadow-sm"
+        >
+          <div className="flex items-center space-x-3.5">
+            <div className="w-10 h-10 rounded-[14px] bg-slate-100 dark:bg-[#1C2233] flex items-center justify-center text-slate-700 dark:text-white/90">
+              <FileSpreadsheet className="w-5 h-5 stroke-[2]" />
+            </div>
+            <div className="text-left">
+              <span className="text-sm font-semibold text-slate-900 dark:text-white tracking-tight block">
+                {t('import_data')}
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-[#7B88A6] block">
+                {t('import_data_desc')}
+              </span>
+            </div>
           </div>
           <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#687593] stroke-[2]" />
         </button>

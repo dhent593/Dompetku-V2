@@ -149,3 +149,39 @@ export interface WishlistItem {
   pocketId?: string; // linked saving pocket
   createdAt: number;
 }
+
+export interface BatchImportNewPocketInput {
+  tempKey: string;
+  name: string;
+  initialBalance: number;
+  color: string;
+  iconName: string;
+  isAsset?: boolean;
+}
+
+export interface BatchImportTransactionInput {
+  title: string;
+  category: TransactionCategory;
+  amount: number;
+  type: TransactionType;
+  date: string; // YYYY-MM-DD
+  note?: string;
+  pocketRef?: string; // "id:<pocketId>" | "new:<tempKey>" | ""
+  recipientRef?: string; // "id:<pocketId>" | "new:<tempKey>" | ""
+  isInternalTransfer?: boolean;
+}
+
+export interface BatchImportRequest {
+  newPockets: BatchImportNewPocketInput[];
+  transactions: BatchImportTransactionInput[];
+  adjustPocketBalances: boolean;
+}
+
+export interface BatchImportResult {
+  ok: boolean;
+  error?: string;
+  importedCount: number;
+  createdPocketsCount: number;
+  pockets?: Pocket[];
+  transactions?: Transaction[];
+}

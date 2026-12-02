@@ -1,4 +1,4 @@
-import { Transaction, UserProfile, CategorySummary, PaymentCard, Pocket, DebtItem, AssetItem, CategoryBudget, NoteItem, WishlistItem } from '@/types';
+import { Transaction, UserProfile, CategorySummary, PaymentCard, Pocket, DebtItem, AssetItem, CategoryBudget, NoteItem, WishlistItem, BatchImportRequest, BatchImportResult } from '@/types';
 import { INITIAL_USER, INITIAL_TRANSACTIONS, INITIAL_CARDS, INITIAL_POCKETS, INITIAL_DEBTS, INITIAL_ASSETS, INITIAL_BUDGETS, INITIAL_NOTES, INITIAL_WISHLISTS } from './dummyData';
 import { computeTxDateGroup, computeTxTimestamp, getCategoryIconName, getLocalDateString, isInternalPocketTransfer } from './utils';
 
@@ -517,6 +517,149 @@ class DataService {
 
     this.syncUserBalanceFromPockets(pockets);
     return true;
+  }
+
+  // BATCH IMPORT (Excel / CSV migration)
+  importTransactionsBatch(req: BatchImportRequest): BatchImportResult {
+    if (!req.transactions || req.transactions.length === 0) {
+      return { ok: false, error: 'Tidak ada baris transaksi untuk diimpor.', importedCount: 0, createdPocketsCount: 0 };
+    }
+
+    const pockets = this.getPockets().map((p) => ({ ...p }));
+    const tempKeyToPocket = new Map<string, Pocket>();
+    const newPocketsCreated: Pocket[] = [];
+
+    const nowMs = Date.now();
+    for (let i = 0; i < (req.newPockets || []).length; i++) {
+      const np = req.newPockets[i];
+      const existing = pockets.find((p) => p.name.trim().toLowerCase() === np.name.trim().toLowerCase());
+      if (existing) {
+        tempKeyToPocket.set(np.tempKey, existing);
+        continue;
+      }
+      const safeInitial = Math.max(0, Math.round(Number(np.initialBalance) || 0));
+      const created: Pocket = {
+        id: `pkt_${nowMs}_${i}_${Math.random().toString(36).substring(2, 6)}`,
+        name: np.name.trim(),
+        balance: safeInitial,
+        targetAmount: Math.max(safeInitial, 1000000),
+        color: np.color || '#635BFF',
+        iconName: np.iconName || 'Wallet',
+        createdAt: nowMs + i,
+        order: pockets.length,
+        isAsset: Boolean(np.isAsset),
+      };
+      pockets.push(created);
+      tempKeyToPocket.set(np.tempKey, created);
+      newPocketsCreated.push(created);
+    }
+
+    const resolveRef = (ref?: string): Pocket | undefined => {
+      if (!ref) return undefined;
+      if (ref.startsWith('id:')) {
+        const id = ref.slice(3);
+        return pockets.find((p) => p.id === id);
+      }
+      if (ref.startsWith('new:')) {
+        const key = ref.slice(4);
+        return tempKeyToPocket.get(key);
+      }
+      return undefined;
+    };
+
+    const user = this.getUser();
+    const createdTransactions: Transaction[] = [];
+
+    for (let idx = 0; idx < req.transactions.length; idx++) {
+      const item = req.transactions[idx];
+      const amount = Math.round(Number(item.amount) || 0);
+      if (!item.date || amount <= 0) {
+        return {
+          ok: false,
+          error: `Baris #${idx + 1} (${item.title}) memiliki tanggal atau nominal tidak valid.`,
+          importedCount: 0,
+          createdPocketsCount: 0,
+        };
+      }
+
+      const srcPocket = resolveRef(item.pocketRef);
+      const dstPocket = resolveRef(item.recipientRef);
+      const isInternal = Boolean(item.isInternalTransfer && srcPocket && dstPocket && srcPocket.id !== dstPocket.id);
+      const txType: 'income' | 'expense' = isInternal ? 'expense' : item.type;
+
+      if (req.adjustPocketBalances) {
+        if (isInternal && srcPocket && dstPocket) {
+          srcPocket.balance -= amount;
+          dstPocket.balance += amount;
+        } else if (srcPocket) {
+          if (txType === 'income') {
+            srcPocket.balance += amount;
+          } else {
+            srcPocket.balance -= amount;
+          }
+        }
+      }
+
+      const parts = item.date.split('-');
+      const year = parseInt(parts[0], 10);
+      const month = parseInt(parts[1], 10) - 1;
+      const day = parseInt(parts[2], 10);
+      const noonDate = new Date(year, month, day, 12, 0, 0, 0);
+      const ts = (!isNaN(noonDate.getTime()) ? noonDate.getTime() : nowMs) + idx * 1000;
+
+      createdTransactions.push({
+        id: `tx_imp_${nowMs}_${idx}_${Math.random().toString(36).substring(2, 6)}`,
+        title: item.title.trim() || (txType === 'income' ? 'Pemasukan' : 'Pengeluaran'),
+        category: isInternal ? 'transfer' : item.category,
+        amount,
+        type: txType,
+        date: item.date,
+        dateGroup: computeTxDateGroup(item.date),
+        time: '12:00 PM',
+        timestamp: ts,
+        iconName: getCategoryIconName(isInternal ? 'transfer' : item.category, txType),
+        cardNumber: user.cardNumberMask,
+        note: item.note?.trim() || '',
+        pocketId: srcPocket?.id,
+        pocketName: srcPocket ? srcPocket.name : 'Pembayaran Manual',
+        recipient: isInternal && dstPocket ? dstPocket.id : undefined,
+      });
+    }
+
+    if (req.adjustPocketBalances) {
+      for (const pkt of pockets) {
+        if (pkt.balance < 0) {
+          return {
+            ok: false,
+            error: `Saldo kantong "${pkt.name}" menjadi minus (${pkt.balance.toLocaleString('id-ID')}). Tambahkan Saldo Awal atau pilih mode Hanya Impor Riwayat.`,
+            importedCount: 0,
+            createdPocketsCount: 0,
+          };
+        }
+        if (pkt.balance > pkt.targetAmount) {
+          pkt.targetAmount = pkt.balance;
+        }
+      }
+    }
+
+    const existingTxs = this.getTransactions();
+    const mergedTxs = [...createdTransactions, ...existingTxs].sort((a, b) => {
+      const timeA = a.timestamp || (a.date ? new Date(`${a.date} ${a.time || '00:00'}`).getTime() : 0);
+      const timeB = b.timestamp || (b.date ? new Date(`${b.date} ${b.time || '00:00'}`).getTime() : 0);
+      return timeB - timeA;
+    });
+
+    this.savePockets(pockets);
+    this.saveTransactions(mergedTxs);
+    this.syncUserBalanceFromPockets(pockets);
+
+    return {
+      ok: true,
+      importedCount: createdTransactions.length,
+      createdPocketsCount: newPocketsCreated.length,
+      pockets,
+      transactions: mergedTxs,
+    };
   }
 
   // --- Payment Cards (CRUD) ---

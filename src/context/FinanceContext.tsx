@@ -12,6 +12,8 @@ import {
   CategoryBudget,
   NoteItem,
   WishlistItem,
+  BatchImportRequest,
+  BatchImportResult,
 } from '@/types';
 import { dataService } from '@/lib/dataService';
 import { computeTxDateGroup, getCategoryIconName, getLocalDateString } from '@/lib/utils';
@@ -103,6 +105,7 @@ interface FinanceContextType {
   deleteCategoryBudget: (category: Transaction['category']) => boolean;
   filteredTransactions: Transaction[];
   resetData: () => void;
+  importTransactions: (payload: BatchImportRequest) => Promise<BatchImportResult>;
   balanceCardColor: string;
   setBalanceCardColor: (color: string) => void;
 }
@@ -1071,6 +1074,72 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setBalanceCardColorState('default');
   };
 
+  const importTransactions = async (payload: BatchImportRequest): Promise<BatchImportResult> => {
+    if (!isRemoteAccount) {
+      const res = dataService.importTransactionsBatch(payload);
+      if (res.ok) {
+        setPockets(dataService.getPockets());
+        setTransactions(dataService.getTransactions());
+        updateUser(dataService.getUser());
+      }
+      return res;
+    }
+
+    // Resolve any pending local pocket IDs to authoritative server UUIDs
+    const resolveRef = async (ref?: string): Promise<string | undefined> => {
+      if (!ref) return undefined;
+      if (ref.startsWith('id:')) {
+        const sid = await resolveServerId(ref.slice(3));
+        return `id:${sid}`;
+      }
+      return ref;
+    };
+
+    const resolvedTxs = await Promise.all(
+      payload.transactions.map(async (t) => ({
+        ...t,
+        pocketRef: await resolveRef(t.pocketRef),
+        recipientRef: await resolveRef(t.recipientRef),
+      }))
+    );
+
+    const serverRes = await SupabaseService.importData({
+      ...payload,
+      transactions: resolvedTxs,
+    });
+
+    if (!serverRes.ok) {
+      return serverRes;
+    }
+
+    const activePockets = serverRes.pockets || [];
+    const mappedTxs = (serverRes.transactions || [])
+      .map((t) => ({
+        ...t,
+        dateGroup: computeTxDateGroup(t.date),
+      }))
+      .sort((a, b) => {
+        const timeA = a.timestamp || (a.date ? new Date(`${a.date} ${a.time || '00:00'}`).getTime() : 0);
+        const timeB = b.timestamp || (b.date ? new Date(`${b.date} ${b.time || '00:00'}`).getTime() : 0);
+        return timeB - timeA;
+      });
+
+    setPockets(activePockets);
+    setTransactions(mappedTxs);
+    dataService.savePockets(activePockets);
+    dataService.saveTransactions(mappedTxs);
+
+    const totalPockets = activePockets.reduce((sum, p) => sum + p.balance, 0);
+    const liquidPockets = activePockets.filter((p) => !p.isAsset).reduce((sum, p) => sum + p.balance, 0);
+    const curUser = dataService.getUser();
+    curUser.balance = liquidPockets;
+    curUser.totalBalance = totalPockets;
+    dataService.saveUser(curUser);
+    updateUser(curUser);
+
+    return serverRes;
+  };
+
   const filteredTransactions = transactions
     .filter((tx) => {
       if (!searchQuery.trim()) return true;
@@ -1147,6 +1216,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         deleteCategoryBudget,
         filteredTransactions,
         resetData,
+        importTransactions,
         balanceCardColor,
         setBalanceCardColor,
       }}

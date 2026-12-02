@@ -32,6 +32,7 @@ import { AssetManagementModal } from '@/components/modals/AssetManagementModal';
 import { MonthlyBudgetModal } from '@/components/modals/MonthlyBudgetModal';
 import { ResetDatabaseModal } from '@/components/modals/ResetDatabaseModal';
 import { CustomizeCardModal } from '@/components/modals/CustomizeCardModal';
+import { ImportDataModal } from '@/components/modals/ImportDataModal';
 
 export default function App() {
   const { isLoggedIn, isAuthLoading } = useAuth();
@@ -160,6 +161,7 @@ export default function App() {
       <MonthlyBudgetModal />
       <ResetDatabaseModal />
       <CustomizeCardModal />
+      <ImportDataModal />
 
       {/* Security Overlay / mPIN Lock Screen */}
       <LockScreen />

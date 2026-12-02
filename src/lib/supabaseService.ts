@@ -8,6 +8,8 @@ import type {
   CategoryBudget,
   NoteItem,
   WishlistItem,
+  BatchImportRequest,
+  BatchImportResult,
 } from '@/types';
 
 async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
@@ -471,6 +473,25 @@ export class SupabaseService {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  // ========================================================
+  // 11. BATCH EXCEL / CSV IMPORT
+  // ========================================================
+  static async importData(payload: BatchImportRequest): Promise<BatchImportResult> {
+    try {
+      return await apiFetch<BatchImportResult>('/api/finance/import', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (err: any) {
+      return {
+        ok: false,
+        error: err?.message || 'Gagal melakukan import data ke server.',
+        importedCount: 0,
+        createdPocketsCount: 0,
+      };
     }
   }
 }
