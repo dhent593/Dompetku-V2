@@ -432,20 +432,19 @@ export const WalletView: React.FC = () => {
     assetPocketDropdownOpen,
   ]);
 
-  // Accordion state for Portofolio Aset
-  const [expandedAssetCategories, setExpandedAssetCategories] = useState<Record<string, boolean>>({
-    precious_metal: true,
-    investment: true,
-    property: true,
-    vehicle: true,
-    electronics: true,
-    other: true,
-  });
+  // Accordion state for Portofolio Aset (collapsed by default on open)
+  const [expandedAssetCategories, setExpandedAssetCategories] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (currentSubView === 'assets') {
+      setExpandedAssetCategories({});
+    }
+  }, [currentSubView]);
 
   const toggleAssetCategory = (categoryKey: string) => {
     setExpandedAssetCategories((prev) => ({
       ...prev,
-      [categoryKey]: prev[categoryKey] === undefined ? false : !prev[categoryKey],
+      [categoryKey]: !prev[categoryKey],
     }));
   };
 
@@ -1549,22 +1548,22 @@ export const WalletView: React.FC = () => {
                 <div className="flex-1 overflow-y-auto scrollbar-none min-h-0 space-y-3.5 pr-0.5">
                   {/* Summary Card (Borderless & Light Mode Friendly) */}
                   <div className="p-4 rounded-[20px] bg-white dark:bg-[#141824] shadow-sm">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-slate-500 dark:text-[#8C98B3] uppercase">
                         {language === 'id' ? 'Total Nilai Pasar Aset' : 'Total Asset Market Value'}
                       </span>
-                      <span className="text-xs font-bold text-slate-700 dark:text-white">
+                      <span className="text-xs font-bold text-slate-700 dark:text-white whitespace-nowrap flex-shrink-0">
                         {totalAssetItemsCount} Aset
                       </span>
                     </div>
-                    <div className="text-2xl font-black text-slate-900 dark:text-white mt-1">
+                    <div className="text-2xl font-black text-slate-900 dark:text-white mt-1 break-words">
                       {formatCurrency(totalAssetsValue)}
                     </div>
-                    <div className="flex items-center justify-between mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 text-xs">
                       <span className="text-slate-500 dark:text-slate-400">
                         {language === 'id' ? 'Keuntungan / Gain' : 'Capital Gain'}:
                       </span>
-                      <span className={`font-bold ${assetGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                      <span className={`font-bold whitespace-nowrap ${assetGain >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                         {assetGain >= 0 ? `+${formatCurrency(assetGain)} (+${assetGainPercent}%)` : `${formatCurrency(assetGain)} (${assetGainPercent}%)`}
                       </span>
                     </div>
@@ -1638,16 +1637,16 @@ export const WalletView: React.FC = () => {
                               onClick={() => toggleAssetCategory('pocket_assets')}
                               className="w-full p-4 flex items-center justify-between text-left hover:bg-slate-50/70 dark:hover:bg-[#181E2E]/60 transition-colors cursor-pointer"
                             >
-                              <div className="flex items-center space-x-3 min-w-0 pr-2">
+                              <div className="flex items-center space-x-3 flex-1 min-w-0 pr-2">
                                 <div className="w-10 h-10 rounded-2xl flex items-center justify-center flex-shrink-0 bg-amber-500/10 text-amber-500 dark:text-amber-400">
                                   <WalletCards className="w-5 h-5 stroke-[2.2]" />
                                 </div>
-                                <div className="min-w-0">
-                                  <div className="flex items-center space-x-2">
-                                    <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                    <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
                                       {language === 'id' ? 'Aset Kantong & Simpanan' : 'Pocket Assets & Savings'}
                                     </h3>
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 whitespace-nowrap flex-shrink-0">
                                       {assetPockets.length} Kantong
                                     </span>
                                   </div>
@@ -1663,7 +1662,9 @@ export const WalletView: React.FC = () => {
                               <div className="flex items-center space-x-2 flex-shrink-0">
                                 <div
                                   className={`w-7 h-7 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 transition-transform duration-200 transform-gpu ${
-                                    expandedAssetCategories['pocket_assets'] !== false ? 'rotate-180 text-[#635BFF] dark:text-[#827CFF]' : ''
+                                    Boolean(expandedAssetCategories['pocket_assets'])
+                                      ? 'rotate-180 text-[#635BFF] dark:text-[#827CFF]'
+                                      : ''
                                   }`}
                                 >
                                   <ChevronDown className="w-4 h-4" />
@@ -1673,7 +1674,7 @@ export const WalletView: React.FC = () => {
 
                             {/* Accordion Collapsible Items */}
                             <AnimatePresence initial={false}>
-                              {expandedAssetCategories['pocket_assets'] !== false && (
+                              {Boolean(expandedAssetCategories['pocket_assets']) && (
                                 <motion.div
                                   initial={{ height: 0, opacity: 0 }}
                                   animate={{ height: 'auto', opacity: 1 }}
@@ -1686,21 +1687,21 @@ export const WalletView: React.FC = () => {
                                       <div
                                         key={pkt.id}
                                         onClick={() => setSelectedPocket(pkt)}
-                                        className="p-3.5 rounded-[16px] bg-white dark:bg-[#141824] shadow-xs hover:shadow-sm border border-slate-100/90 dark:border-slate-800/60 transition-all cursor-pointer flex items-center justify-between group"
+                                        className="p-3.5 rounded-[16px] bg-white dark:bg-[#141824] shadow-xs hover:shadow-sm border border-slate-100/90 dark:border-slate-800/60 transition-all cursor-pointer flex items-center justify-between gap-2 group"
                                       >
-                                        <div className="flex items-center space-x-3 min-w-0 pr-3">
+                                        <div className="flex items-center space-x-3 flex-1 min-w-0 pr-1">
                                           <div
                                             className="w-8 h-8 rounded-xl flex items-center justify-center text-white flex-shrink-0 shadow-xs"
                                             style={{ backgroundColor: pkt.color }}
                                           >
                                             <WalletCards className="w-4 h-4" />
                                           </div>
-                                          <div className="min-w-0">
-                                            <div className="flex items-center space-x-2">
+                                          <div className="flex-1 min-w-0">
+                                            <div className="flex items-center space-x-1.5 min-w-0">
                                               <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
                                                 {pkt.name}
                                               </h4>
-                                              <span className="text-[9px] font-extrabold uppercase bg-amber-400 text-slate-900 px-1.5 py-0.2 rounded shadow-xs">
+                                              <span className="text-[9px] font-extrabold uppercase bg-amber-400 text-slate-900 px-1.5 py-0.5 rounded shadow-xs whitespace-nowrap flex-shrink-0">
                                                 Aset
                                               </span>
                                             </div>
@@ -1711,10 +1712,10 @@ export const WalletView: React.FC = () => {
                                         </div>
 
                                         <div className="text-right flex-shrink-0">
-                                          <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                                          <div className="text-xs font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
                                             {formatCurrency(pkt.balance)}
                                           </div>
-                                          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
+                                          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5 whitespace-nowrap">
                                             {language === 'id' ? 'Saldo Kas Aset' : 'Cash Asset'}
                                           </div>
                                         </div>
@@ -1729,7 +1730,7 @@ export const WalletView: React.FC = () => {
 
                         {/* 2. Aset Fisik & Investasi Reguler */}
                         {groupedAssets.map((group) => {
-                          const isExpanded = expandedAssetCategories[group.id] !== false;
+                          const isExpanded = Boolean(expandedAssetCategories[group.id]);
                           const CatIcon = group.icon;
 
                           return (
@@ -1743,16 +1744,16 @@ export const WalletView: React.FC = () => {
                                 onClick={() => toggleAssetCategory(group.id)}
                                 className="w-full p-4 flex items-center justify-between text-left hover:bg-slate-50/70 dark:hover:bg-[#181E2E]/60 transition-colors cursor-pointer"
                               >
-                                <div className="flex items-center space-x-3 min-w-0 pr-2">
+                                <div className="flex items-center space-x-3 flex-1 min-w-0 pr-2">
                                   <div className={`w-10 h-10 rounded-2xl flex items-center justify-center flex-shrink-0 ${group.colorClasses.bg} ${group.colorClasses.text}`}>
                                     <CatIcon className="w-5 h-5 stroke-[2.2]" />
                                   </div>
-                                  <div className="min-w-0">
-                                    <div className="flex items-center space-x-2">
-                                      <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                      <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
                                         {language === 'id' ? group.labelId : group.labelEn}
                                       </h3>
-                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap flex-shrink-0">
                                         {group.items.length} Aset
                                       </span>
                                     </div>
