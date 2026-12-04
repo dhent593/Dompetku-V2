@@ -834,6 +834,11 @@ class DataService {
 
   deletePocket(id: string): boolean {
     const pockets = this.getPockets();
+    const target = pockets.find((p) => p.id === id);
+    if (!target || target.balance > 0) {
+      return false;
+    }
+
     const remaining = pockets.filter((p) => p.id !== id);
     this.savePockets(remaining);
 
@@ -843,57 +848,6 @@ class DataService {
     user.balance = liquidPockets;
     user.totalBalance = totalPockets;
     this.saveUser(user);
-
-    return true;
-  }
-
-  transferToPocket(pocketId: string, amount: number): boolean {
-    const user = this.getUser();
-    if (amount <= 0 || amount > user.balance) return false;
-
-    const pockets = this.getPockets();
-    const pocket = pockets.find((p) => p.id === pocketId);
-    if (!pocket) return false;
-
-    pocket.balance += amount;
-    this.savePockets(pockets);
-
-    const localDate = getLocalDateString();
-    // Create a transaction record for this allocation (addTransaction will adjust user balance)
-    this.addTransaction({
-      title: `Alokasi ke ${pocket.name}`,
-      category: 'other',
-      amount: amount,
-      type: 'expense',
-      date: localDate,
-      dateGroup: computeTxDateGroup(localDate),
-      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-      note: `Top Up Kantong ${pocket.name}`,
-    });
-
-    return true;
-  }
-
-  withdrawFromPocket(pocketId: string, amount: number): boolean {
-    const pockets = this.getPockets();
-    const pocket = pockets.find((p) => p.id === pocketId);
-    if (!pocket || amount <= 0 || amount > pocket.balance) return false;
-
-    pocket.balance -= amount;
-    this.savePockets(pockets);
-
-    const localDate = getLocalDateString();
-    // Create a transaction record for this withdrawal (addTransaction will adjust user balance)
-    this.addTransaction({
-      title: `Tarik dari ${pocket.name}`,
-      category: 'other',
-      amount: amount,
-      type: 'income',
-      date: localDate,
-      dateGroup: computeTxDateGroup(localDate),
-      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-      note: `Pencairan Kantong ${pocket.name}`,
-    });
 
     return true;
   }
@@ -991,11 +945,81 @@ class DataService {
     return debts[index];
   }
 
-  deleteDebt(id: string): boolean {
+  deleteDebt(id: string, refundPayments = false): boolean {
     const debts = this.getDebts();
+    const target = debts.find((d) => d.id === id);
+    if (!target) return false;
+
     const filtered = debts.filter((d) => d.id !== id);
-    if (filtered.length === debts.length) return false;
     this.saveDebts(filtered);
+
+    if (refundPayments) {
+      const txs = this.getTransactions();
+      const usedTxIds = new Set<string>();
+      const history = target.paymentHistory || [];
+
+      if (history.length > 0) {
+        let manualPocketsAdjusted = false;
+        const pockets = this.getPockets();
+
+        for (const payment of history) {
+          const match =
+            txs.find(
+              (tx) =>
+                !usedTxIds.has(tx.id) &&
+                tx.title === `Cicilan: ${target.title}` &&
+                tx.category === 'bill' &&
+                tx.type === 'expense' &&
+                tx.amount === payment.amount &&
+                tx.date === payment.date
+            ) ||
+            txs.find(
+              (tx) =>
+                !usedTxIds.has(tx.id) &&
+                tx.title === `Cicilan: ${target.title}` &&
+                tx.category === 'bill' &&
+                tx.type === 'expense' &&
+                tx.amount === payment.amount
+            );
+
+          if (match) {
+            usedTxIds.add(match.id);
+            this.deleteTransaction(match.id);
+          } else if (
+            payment.pocketName &&
+            !payment.pocketName.toLowerCase().includes('manual')
+          ) {
+            const pkt = pockets.find(
+              (p) => p.name.toLowerCase() === payment.pocketName.toLowerCase()
+            );
+            if (pkt) {
+              pkt.balance += payment.amount;
+              manualPocketsAdjusted = true;
+            }
+          }
+        }
+
+        if (manualPocketsAdjusted) {
+          this.savePockets(pockets);
+          this.syncUserBalanceFromPockets(pockets);
+        }
+      } else if ((target.paidInstallments || 0) > 0) {
+        const matchingTxs = txs
+          .filter(
+            (tx) =>
+              tx.title === `Cicilan: ${target.title}` &&
+              tx.category === 'bill' &&
+              tx.type === 'expense' &&
+              (!target.lender || !tx.note || tx.note.includes(target.lender))
+          )
+          .slice(0, target.paidInstallments);
+
+        for (const tx of matchingTxs) {
+          this.deleteTransaction(tx.id);
+        }
+      }
+    }
+
     return true;
   }
 
@@ -1128,11 +1152,45 @@ class DataService {
     return assets[index];
   }
 
-  deleteAsset(id: string): boolean {
+  deleteAsset(id: string, refundToPocket = false): boolean {
     const assets = this.getAssets();
+    const target = assets.find((a) => a.id === id);
+    if (!target) return false;
+
     const filtered = assets.filter((a) => a.id !== id);
-    if (filtered.length === assets.length) return false;
     this.saveAssets(filtered);
+
+    if (refundToPocket) {
+      const txs = this.getTransactions();
+      const match =
+        txs.find(
+          (tx) =>
+            tx.title === `Beli Aset: ${target.name}` &&
+            tx.category === 'investment' &&
+            tx.type === 'expense' &&
+            tx.amount === target.purchasePrice &&
+            (!target.purchaseDate || tx.date === target.purchaseDate)
+        ) ||
+        txs.find(
+          (tx) =>
+            tx.title === `Beli Aset: ${target.name}` &&
+            tx.category === 'investment' &&
+            tx.type === 'expense'
+        );
+
+      if (match) {
+        this.deleteTransaction(match.id);
+      } else if (target.pocketId && target.pocketId !== 'none' && target.purchasePrice > 0) {
+        const pockets = this.getPockets();
+        const pkt = pockets.find((p) => p.id === target.pocketId);
+        if (pkt) {
+          pkt.balance += target.purchasePrice;
+          this.savePockets(pockets);
+          this.syncUserBalanceFromPockets(pockets);
+        }
+      }
+    }
+
     return true;
   }
 

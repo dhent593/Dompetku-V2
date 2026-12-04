@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { AlertTriangle, RefreshCw, X } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -15,9 +16,6 @@ import { SettingsView } from '@/components/views/SettingsView';
 import { TransactionsView } from '@/components/views/TransactionsView';
 import { BottomNav } from '@/components/navigation/BottomNav';
 import { LockScreen } from '@/components/auth/LockScreen';
-import { TransferModal } from '@/components/modals/TransferModal';
-import { WithdrawModal } from '@/components/modals/WithdrawModal';
-import { ScanQRModal } from '@/components/modals/ScanQRModal';
 import { AddTransactionModal } from '@/components/modals/AddTransactionModal';
 import { EditProfileModal } from '@/components/modals/EditProfileModal';
 import { TransactionDetailModal } from '@/components/modals/TransactionDetailModal';
@@ -36,7 +34,16 @@ import { ImportDataModal } from '@/components/modals/ImportDataModal';
 
 export default function App() {
   const { isLoggedIn, isAuthLoading } = useAuth();
-  const { activeTab, setActiveTab, activeModal, setActiveModal, goBackTab } = useFinance();
+  const {
+    activeTab,
+    setActiveTab,
+    activeModal,
+    setActiveModal,
+    goBackTab,
+    syncWarning,
+    dismissSyncWarning,
+    retrySync,
+  } = useFinance();
   const { language } = useLanguage();
   const [mounted, setMounted] = useState(false);
 
@@ -135,7 +142,7 @@ export default function App() {
 
       {/* Direct Bottom Navigation Bar */}
       <div
-        className="fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#111520]/95 backdrop-blur-2xl border-t border-slate-200 dark:border-[#1C2233] transition-colors duration-200 before:absolute before:inset-x-0 before:top-full before:h-24 before:bg-white dark:before:bg-[#111520]"
+        className="fixed bottom-0 inset-x-0 z-40 bg-white dark:bg-[#111520] border-t border-slate-200 dark:border-[#1C2233] transition-colors duration-200 before:absolute before:inset-x-0 before:top-full before:h-24 before:bg-white dark:before:bg-[#111520]"
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
       >
         <div className="max-w-md mx-auto pb-1">
@@ -144,9 +151,6 @@ export default function App() {
       </div>
 
       {/* Fast, Snappy Gel Popups */}
-      <TransferModal />
-      <WithdrawModal />
-      <ScanQRModal />
       <AddTransactionModal />
       <EditProfileModal />
       <TransactionDetailModal />
@@ -168,6 +172,41 @@ export default function App() {
 
       {/* System Back Double-Tap Exit Toast */}
       <ExitConfirmToast show={showExitToast} language={language} />
+
+      {/* Global Supabase Sync Warning Banner */}
+      <AnimatePresence>
+        {syncWarning && (
+          <motion.div
+            initial={{ opacity: 0, y: -16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -16 }}
+            className="fixed top-4 left-1/2 -translate-x-1/2 z-[120] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-amber-50 dark:bg-amber-950/95 border border-amber-300 dark:border-amber-700/70 shadow-xl px-3.5 py-2.5 flex items-start gap-2.5 backdrop-blur-md"
+          >
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="flex-1 min-w-0">
+              <p className="text-[11px] font-semibold text-amber-900 dark:text-amber-100 leading-snug">
+                {syncWarning}
+              </p>
+              <button
+                type="button"
+                onClick={retrySync}
+                className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                {language === 'id' ? 'Sinkronkan Ulang' : 'Re-sync Now'}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={dismissSyncWarning}
+              aria-label={language === 'id' ? 'Tutup peringatan' : 'Dismiss warning'}
+              className="w-6 h-6 rounded-lg flex items-center justify-center text-amber-700/70 dark:text-amber-300/70 hover:bg-amber-200/50 dark:hover:bg-amber-800/40 shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

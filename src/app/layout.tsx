@@ -75,13 +75,16 @@ export default function RootLayout({
                 }
                 csMeta.content = schemeValue;
 
-                // Meta theme-color: clean and re-append
+                // Meta theme-color: update in-place without removing React-managed head nodes
                 const metaTheme = document.querySelectorAll('meta[name="theme-color"]');
-                metaTheme.forEach(function(m) { m.remove(); });
-                const m = document.createElement('meta');
-                m.name = 'theme-color';
-                m.content = themeColor;
-                document.head.appendChild(m);
+                if (metaTheme.length > 0) {
+                  metaTheme.forEach(function(m) { m.setAttribute('content', themeColor); });
+                } else {
+                  const m = document.createElement('meta');
+                  m.name = 'theme-color';
+                  m.content = themeColor;
+                  document.head.appendChild(m);
+                }
               } catch (e) {}
             `,
           }}

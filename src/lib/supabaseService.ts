@@ -323,14 +323,22 @@ export class SupabaseService {
     }
   }
 
-  static async deleteDebt(id: string): Promise<boolean> {
+  static async deleteDebt(
+    id: string,
+    refund = false
+  ): Promise<{ ok: boolean; pockets?: Pocket[]; deletedTransactionIds?: string[] } | null> {
     try {
-      await apiFetch(`/api/finance/debts/${encodeURIComponent(id)}`, {
+      const qs = refund ? '?refund=true' : '';
+      const data = await apiFetch<{
+        ok: boolean;
+        pockets?: Pocket[];
+        deletedTransactionIds?: string[];
+      }>(`/api/finance/debts/${encodeURIComponent(id)}${qs}`, {
         method: 'DELETE',
       });
-      return true;
+      return data;
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -361,14 +369,22 @@ export class SupabaseService {
     }
   }
 
-  static async deleteAsset(id: string): Promise<boolean> {
+  static async deleteAsset(
+    id: string,
+    refund = false
+  ): Promise<{ ok: boolean; pockets?: Pocket[]; deletedTransactionIds?: string[] } | null> {
     try {
-      await apiFetch(`/api/finance/assets/${encodeURIComponent(id)}`, {
+      const qs = refund ? '?refund=true' : '';
+      const data = await apiFetch<{
+        ok: boolean;
+        pockets?: Pocket[];
+        deletedTransactionIds?: string[];
+      }>(`/api/finance/assets/${encodeURIComponent(id)}${qs}`, {
         method: 'DELETE',
       });
-      return true;
+      return data;
     } catch {
-      return false;
+      return null;
     }
   }
 

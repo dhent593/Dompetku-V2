@@ -341,6 +341,7 @@ export const WalletView: React.FC = () => {
   const [showAddDebtModal, setShowAddDebtModal] = useState(false);
   const [showAddAssetModal, setShowAddAssetModal] = useState(false);
   const [editingAsset, setEditingAsset] = useState<AssetItem | null>(null);
+  const [confirmDeleteAsset, setConfirmDeleteAsset] = useState<AssetItem | null>(null);
   const [addAssetSourceType, setAddAssetSourceType] = useState<'new' | 'from_pocket'>('new');
   const [selectedPocketForAsset, setSelectedPocketForAsset] = useState<string>('');
   const [selectPocketDropdownOpen, setSelectPocketDropdownOpen] = useState(false);
@@ -1820,20 +1821,14 @@ export const WalletView: React.FC = () => {
                                                 {formatCurrency(asset.currentValue)}
                                               </div>
                                               <div className="text-[10px] text-slate-400 mt-0.5">
-                                                Beli: {formatCurrency(asset.purchasePrice)}
+                                                {language === 'id' ? 'Beli:' : 'Cost:'} {formatCurrency(asset.purchasePrice)}
                                               </div>
                                             </div>
                                             <button
                                               type="button"
                                               onClick={(e) => {
                                                 e.stopPropagation();
-                                                deleteAsset(asset.id);
-                                                setToastMessage(
-                                                  language === 'id'
-                                                    ? `Aset "${asset.name}" berhasil dihapus!`
-                                                    : `Asset "${asset.name}" deleted!`
-                                                );
-                                                setTimeout(() => setToastMessage(null), 2400);
+                                                setConfirmDeleteAsset(asset);
                                               }}
                                               className="p-1.5 text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 rounded-xl transition-all cursor-pointer"
                                               title={language === 'id' ? 'Hapus Aset' : 'Delete Asset'}
@@ -1854,6 +1849,109 @@ export const WalletView: React.FC = () => {
                     );
                   })()}
                 </div>
+
+                <AnimatePresence>
+                  {confirmDeleteAsset && (() => {
+                    const hasFundingTx =
+                      transactions.some(
+                        (tx) =>
+                          tx.title === `Beli Aset: ${confirmDeleteAsset.name}` &&
+                          tx.category === 'investment' &&
+                          tx.type === 'expense'
+                      ) ||
+                      Boolean(confirmDeleteAsset.pocketId && confirmDeleteAsset.pocketId !== 'none');
+
+                    return (
+                      <motion.div
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        onClick={() => setConfirmDeleteAsset(null)}
+                        className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+                      >
+                        <motion.div
+                          initial={{ scale: 0.94, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0.94, opacity: 0 }}
+                          onClick={(e) => e.stopPropagation()}
+                          className="w-full max-w-sm rounded-[24px] bg-white dark:bg-[#141824] p-5 shadow-2xl border border-slate-100 dark:border-slate-800 space-y-4"
+                        >
+                          <div className="flex items-start gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                              <Trash2 className="w-5 h-5" />
+                            </div>
+                            <div className="min-w-0">
+                              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                                {language === 'id' ? 'Hapus Aset Portofolio' : 'Delete Portfolio Asset'}
+                              </h3>
+                              <p className="text-xs text-slate-500 dark:text-[#7B88A6] mt-1 leading-relaxed">
+                                {hasFundingTx
+                                  ? language === 'id'
+                                    ? `Apakah Anda ingin mengembalikan dana pembelian "${confirmDeleteAsset.name}" ke kantong asal?`
+                                    : `Would you like to refund the purchase amount for "${confirmDeleteAsset.name}" back to its source pocket?`
+                                  : language === 'id'
+                                    ? `Hapus catatan aset "${confirmDeleteAsset.name}"?`
+                                    : `Delete asset record "${confirmDeleteAsset.name}"?`}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col gap-2">
+                            {hasFundingTx && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const name = confirmDeleteAsset.name;
+                                  deleteAsset(confirmDeleteAsset.id, true);
+                                  setConfirmDeleteAsset(null);
+                                  setToastMessage(
+                                    language === 'id'
+                                      ? `Aset "${name}" dihapus & saldo dikembalikan ke kantong!`
+                                      : `Asset "${name}" deleted & balance refunded!`
+                                  );
+                                  setTimeout(() => setToastMessage(null), 2600);
+                                }}
+                                className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition-colors"
+                              >
+                                {language === 'id' ? 'Hapus & Kembalikan Saldo' : 'Delete & Refund Balance'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const name = confirmDeleteAsset.name;
+                                deleteAsset(confirmDeleteAsset.id, false);
+                                setConfirmDeleteAsset(null);
+                                setToastMessage(
+                                  language === 'id'
+                                    ? `Aset "${name}" berhasil dihapus!`
+                                    : `Asset "${name}" deleted!`
+                                );
+                                setTimeout(() => setToastMessage(null), 2400);
+                              }}
+                              className="w-full py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer transition-colors"
+                            >
+                              {hasFundingTx
+                                ? language === 'id'
+                                  ? 'Hapus Catatan Saja'
+                                  : 'Delete Record Only'
+                                : language === 'id'
+                                  ? 'Hapus Aset'
+                                  : 'Delete Asset'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteAsset(null)}
+                              className="w-full py-2.5 px-3 rounded-xl bg-slate-100 dark:bg-[#1C2233] text-slate-700 dark:text-slate-300 text-xs font-semibold cursor-pointer"
+                            >
+                              {language === 'id' ? 'Batal' : 'Cancel'}
+                            </button>
+                          </div>
+                        </motion.div>
+                      </motion.div>
+                    );
+                  })()}
+                </AnimatePresence>
               </div>
             )}
 

@@ -4,6 +4,10 @@ import {
   applySessionCookies,
   UUID_REGEX,
 } from '@/lib/server/supabaseServer';
+import {
+  fetchUserPockets,
+  reconcilePocketBalances,
+} from '@/lib/server/financeMappers';
 
 export async function PATCH(
   req: NextRequest,
@@ -49,7 +53,7 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: { id: string } }
 ) {
   try {
@@ -63,6 +67,58 @@ export async function DELETE(
       return NextResponse.json({ error: 'Invalid asset ID' }, { status: 400 });
     }
 
+    const refund = req.nextUrl.searchParams.get('refund') === 'true';
+    const deletedTransactionIds: string[] = [];
+    const expected = new Map<string, number>();
+
+    if (refund) {
+      const { data: assetRow } = await client
+        .from('assets')
+        .select('id, name, purchase_price, purchase_date')
+        .eq('id', id)
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      if (assetRow) {
+        const pockets = await fetchUserPockets(client, user.id);
+        const { data: candidateTxs } = await client
+          .from('transactions')
+          .select('id, amount, date, pocket_id')
+          .eq('user_id', user.id)
+          .eq('title', `Beli Aset: ${assetRow.name}`)
+          .eq('category', 'investment')
+          .eq('type', 'expense')
+          .order('created_at', { ascending: false });
+
+        const txs = candidateTxs || [];
+        const targetPrice = Number(assetRow.purchase_price || 0);
+        const matchTx =
+          txs.find(
+            (tx) =>
+              Number(tx.amount) === targetPrice &&
+              (!assetRow.purchase_date || tx.date === assetRow.purchase_date)
+          ) ||
+          txs.find((tx) => Number(tx.amount) === targetPrice) ||
+          txs[0];
+
+        if (matchTx) {
+          deletedTransactionIds.push(matchTx.id);
+          if (matchTx.pocket_id) {
+            const pkt = pockets.find((p) => p.id === matchTx.pocket_id);
+            if (pkt) {
+              expected.set(pkt.id, pkt.balance + Number(matchTx.amount));
+            }
+          }
+
+          await client
+            .from('transactions')
+            .delete()
+            .eq('id', matchTx.id)
+            .eq('user_id', user.id);
+        }
+      }
+    }
+
     const { error } = await client
       .from('assets')
       .delete()
@@ -73,7 +129,16 @@ export async function DELETE(
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
 
-    const res = NextResponse.json({ ok: true });
+    const updatedPockets =
+      expected.size > 0
+        ? await reconcilePocketBalances(client, user.id, expected)
+        : undefined;
+
+    const res = NextResponse.json({
+      ok: true,
+      deletedTransactionIds,
+      ...(updatedPockets ? { pockets: updatedPockets } : {}),
+    });
     applySessionCookies(res, refreshedSession);
     return res;
   } catch (err) {

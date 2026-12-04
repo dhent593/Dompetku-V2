@@ -421,8 +421,10 @@ function detectHeaderRow(rows: unknown[][]): { headerRowIndex: number; columns: 
 export async function parseImportFile(
   file: File,
   existingPockets: Pocket[],
-  existingTransactions: Transaction[]
+  existingTransactions: Transaction[],
+  language: 'id' | 'en' = 'id'
 ): Promise<ImportParseResult> {
+  const isEn = language === 'en';
   const fileName = file.name.toLowerCase();
   let rawRows: unknown[][] = [];
   let detectedSheetName: string | undefined;
@@ -434,7 +436,11 @@ export async function parseImportFile(
   } else if (fileName.endsWith('.xlsx')) {
     const sheets = await readXlsxFile(file);
     if (!sheets || sheets.length === 0) {
-      throw new Error('File Excel kosong atau tidak memiliki sheet.');
+      throw new Error(
+        isEn
+          ? 'The Excel file is empty or contains no worksheets.'
+          : 'File Excel kosong atau tidak memiliki sheet.'
+      );
     }
     // Prefer the first sheet that contains recognizable transaction headers
     for (const sh of sheets) {
@@ -450,16 +456,24 @@ export async function parseImportFile(
     }
   } else if (fileName.endsWith('.xls')) {
     throw new Error(
-      'Format .xls lawas belum didukung. Silakan simpan ulang sebagai .xlsx atau .csv dari Excel / Google Sheets.'
+      isEn
+        ? 'Legacy .xls format is not supported yet. Please re-save as .xlsx or .csv from Excel / Google Sheets.'
+        : 'Format .xls lawas belum didukung. Silakan simpan ulang sebagai .xlsx atau .csv dari Excel / Google Sheets.'
     );
   } else {
-    throw new Error('Format file tidak didukung. Gunakan file .xlsx atau .csv.');
+    throw new Error(
+      isEn
+        ? 'Unsupported file format. Please upload an .xlsx or .csv file.'
+        : 'Format file tidak didukung. Gunakan file .xlsx atau .csv.'
+    );
   }
 
   const headerDetection = detectHeaderRow(rawRows);
   if (!headerDetection) {
     throw new Error(
-      'Header kolom tidak dikenali. Pastikan file memiliki kolom seperti Jenis, Nominal, Kantong Asal/Tujuan (atau Kantong), Kategori, Tanggal, dan Keterangan.'
+      isEn
+        ? 'Could not recognize column headers. Make sure your file includes columns such as Type, Amount, Source/Destination Pocket (or Pocket), Category, Date, and Description.'
+        : 'Header kolom tidak dikenali. Pastikan file memiliki kolom seperti Jenis, Nominal, Kantong Asal/Tujuan (atau Kantong), Kategori, Tanggal, dan Keterangan.'
     );
   }
 
@@ -606,19 +620,23 @@ export async function parseImportFile(
 
     if (!parsedDate) {
       status = 'error';
-      errorMessage = 'Tanggal tidak valid atau kosong.';
+      errorMessage = isEn ? 'Invalid or empty date.' : 'Tanggal tidak valid atau kosong.';
     } else if (!amount || amount <= 0) {
       status = 'error';
-      errorMessage = 'Nominal harus lebih besar dari 0.';
+      errorMessage = isEn ? 'Amount must be greater than 0.' : 'Nominal harus lebih besar dari 0.';
     } else if (kind === 'transfer' && (!effectiveSource || !effectiveDest)) {
       status = 'error';
-      errorMessage = 'Baris Transfer wajib mengisi Kantong Asal dan Kantong Tujuan.';
+      errorMessage = isEn
+        ? 'Transfer rows must specify both Source Pocket and Destination Pocket.'
+        : 'Baris Transfer wajib mengisi Kantong Asal dan Kantong Tujuan.';
     } else if (
       kind === 'transfer' &&
       normalizePocketKey(effectiveSource) === normalizePocketKey(effectiveDest)
     ) {
       status = 'error';
-      errorMessage = 'Kantong Asal dan Kantong Tujuan pada Transfer tidak boleh sama.';
+      errorMessage = isEn
+        ? 'Source Pocket and Destination Pocket cannot be the same on a Transfer.'
+        : 'Kantong Asal dan Kantong Tujuan pada Transfer tidak boleh sama.';
     }
 
     const txType: 'income' | 'expense' = kind === 'income' ? 'income' : 'expense';
@@ -716,34 +734,41 @@ export async function downloadExcelImportTemplate(pockets: Pocket[], language: '
     ],
   };
 
-  const guideTitle = language === 'id' ? 'Panduan & Kantong Aktif' : 'Guide & Active Pockets';
+  const isEn = language === 'en';
+  const guideTitle = isEn ? 'Guide & Active Pockets' : 'Panduan & Kantong Aktif';
   const activePocketsList =
     pockets.length > 0
       ? pockets.map((p) => [{ value: p.name }, { value: Math.round(Number(p.balance) || 0), type: Number }])
       : [[{ value: 'Mandiri' }, { value: 0, type: Number }]];
 
   const panduanSheet = {
-    sheet: 'Panduan',
-    columns: [{ width: 28 }, { width: 22 }],
+    sheet: isEn ? 'Guide' : 'Panduan',
+    columns: [{ width: 28 }, { width: 26 }],
     data: [
-      [{ value: guideTitle, ...headerStyle }, { value: language === 'id' ? 'Saldo Saat Ini' : 'Current Balance', ...headerStyle }],
+      [{ value: guideTitle, ...headerStyle }, { value: isEn ? 'Current Balance' : 'Saldo Saat Ini', ...headerStyle }],
       ...activePocketsList,
       [{ value: '' }, { value: '' }],
-      [{ value: 'Jenis yang Didukung', ...headerStyle }, { value: 'Kolom Kantong yang Dipakai', ...headerStyle }],
-      [{ value: 'Pengeluaran' }, { value: 'Kantong Asal' }],
-      [{ value: 'Pemasukan' }, { value: 'Kantong Tujuan' }],
-      [{ value: 'Transfer' }, { value: 'Kantong Asal & Kantong Tujuan' }],
+      [
+        { value: isEn ? 'Supported Types' : 'Jenis yang Didukung', ...headerStyle },
+        { value: isEn ? 'Pocket Columns Used' : 'Kolom Kantong yang Dipakai', ...headerStyle },
+      ],
+      [{ value: isEn ? 'Pengeluaran / Expense' : 'Pengeluaran' }, { value: isEn ? 'Source Pocket (Kantong Asal)' : 'Kantong Asal' }],
+      [{ value: isEn ? 'Pemasukan / Income' : 'Pemasukan' }, { value: isEn ? 'Destination Pocket (Kantong Tujuan)' : 'Kantong Tujuan' }],
+      [{ value: 'Transfer' }, { value: isEn ? 'Source & Destination Pocket' : 'Kantong Asal & Kantong Tujuan' }],
       [{ value: '' }, { value: '' }],
-      [{ value: 'Kategori Valid', ...headerStyle }, { value: 'Contoh Label Excel', ...headerStyle }],
-      [{ value: 'food' }, { value: 'Makan, Jajan' }],
-      [{ value: 'shopping' }, { value: 'Beli Barang, Belanja' }],
-      [{ value: 'bill' }, { value: 'Tagihan, Wifi, Kuota' }],
-      [{ value: 'salary' }, { value: 'Gaji' }],
-      [{ value: 'gift' }, { value: 'Hadiah, Donasi, Uang Saku' }],
-      [{ value: 'entertainment' }, { value: 'Self Reward, Hiburan' }],
-      [{ value: 'travel' }, { value: 'Transportasi, Bensin' }],
-      [{ value: 'investment' }, { value: 'Investasi, Tabungan' }],
-      [{ value: 'health / education / family / other' }, { value: 'Kesehatan, Pendidikan, Keluarga, Lainnya' }],
+      [
+        { value: isEn ? 'Valid Categories' : 'Kategori Valid', ...headerStyle },
+        { value: isEn ? 'Sample Excel Labels' : 'Contoh Label Excel', ...headerStyle },
+      ],
+      [{ value: 'food' }, { value: isEn ? 'Food, Snacks, Makan' : 'Makan, Jajan' }],
+      [{ value: 'shopping' }, { value: isEn ? 'Shopping, Belanja' : 'Beli Barang, Belanja' }],
+      [{ value: 'bill' }, { value: isEn ? 'Bills, Wifi, Tagihan' : 'Tagihan, Wifi, Kuota' }],
+      [{ value: 'salary' }, { value: isEn ? 'Salary, Gaji' : 'Gaji' }],
+      [{ value: 'gift' }, { value: isEn ? 'Gift, Bonus, Hadiah' : 'Hadiah, Donasi, Uang Saku' }],
+      [{ value: 'entertainment' }, { value: isEn ? 'Entertainment, Self Reward' : 'Self Reward, Hiburan' }],
+      [{ value: 'travel' }, { value: isEn ? 'Transport, Travel, Gas' : 'Transportasi, Bensin' }],
+      [{ value: 'investment' }, { value: isEn ? 'Investment, Savings' : 'Investasi, Tabungan' }],
+      [{ value: 'health / education / family / other' }, { value: isEn ? 'Health, Education, Family, Other' : 'Kesehatan, Pendidikan, Keluarga, Lainnya' }],
     ],
   };
 

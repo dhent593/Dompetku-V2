@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Reorder, useDragControls } from 'framer-motion';
 import {
   User,
@@ -55,9 +55,11 @@ const renderPocketIcon = (name: string) => {
   }
 };
 
+const MAX_HOME_TRANSACTIONS = 15;
+
 interface PocketCardProps {
   pocket: Pocket;
-  onSelect: () => void;
+  onSelectPocket: (pocket: Pocket) => void;
   targetLabel: string;
   isReorderMode: boolean;
   onStartReorder: () => void;
@@ -65,7 +67,7 @@ interface PocketCardProps {
 
 const ReorderablePocketCard: React.FC<PocketCardProps> = ({
   pocket,
-  onSelect,
+  onSelectPocket,
   targetLabel,
   isReorderMode,
   onStartReorder,
@@ -118,7 +120,7 @@ const ReorderablePocketCard: React.FC<PocketCardProps> = ({
     clearTimer();
     startPosRef.current = null;
     if (!isReorderMode && !isLongPressRef.current) {
-      onSelect();
+      onSelectPocket(pocket);
     }
   };
 
@@ -218,6 +220,97 @@ const ReorderablePocketCard: React.FC<PocketCardProps> = ({
   );
 };
 
+const renderTxIcon = (tx: Transaction) => {
+  switch (tx.category) {
+    case 'shopping':
+      return <ShoppingBag className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
+    case 'bill':
+      return <Wifi className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
+    case 'salary':
+      return <ArrowDownLeft className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
+    case 'travel':
+      return <Car className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
+    case 'investment':
+      return <Building2 className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
+    case 'food':
+      return <Utensils className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
+    case 'transfer':
+      return <ArrowRightLeft className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
+    default:
+      if (
+        tx.iconName === 'ArrowRightLeft' ||
+        tx.title?.toLowerCase().includes('transfer') ||
+        tx.title?.toLowerCase().includes('pindah')
+      ) {
+        return <ArrowRightLeft className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
+      }
+      if (tx.type === 'income') {
+        return <ArrowDownLeft className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
+      }
+      if (tx.type === 'expense') {
+        return <ArrowUpRight className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
+      }
+      return <ShoppingBag className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
+  }
+};
+
+interface HomeTxRowProps {
+  tx: Transaction;
+  pockets: Pocket[];
+  language: 'id' | 'en';
+  onSelect: (tx: Transaction) => void;
+}
+
+const HomeTxRow: React.FC<HomeTxRowProps> = React.memo(({ tx, pockets, language, onSelect }) => {
+  const isInternal = isInternalPocketTransfer(tx, pockets);
+  const pocketLabel = getTxPocketLabel(tx, pockets);
+
+  return (
+    <div
+      onClick={() => onSelect(tx)}
+      className="flex items-center justify-between p-3.5 sm:p-4 rounded-[20px] bg-white dark:bg-[#141824] hover:bg-slate-50 dark:hover:bg-[#181D2B] transition-colors duration-150 cursor-pointer group shadow-sm active:scale-[0.99]"
+      title="Click to view, edit, or delete"
+    >
+      <div className="flex items-center space-x-3.5 min-w-0 flex-1 mr-3">
+        <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-[16px] bg-slate-100 dark:bg-[#1C2233] flex items-center justify-center flex-shrink-0">
+          {renderTxIcon(tx)}
+        </div>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white tracking-tight truncate">
+            {tx.title}
+          </h3>
+          <p className="text-[11px] text-slate-500 dark:text-[#7B88A6] mt-0.5 font-medium flex items-center space-x-1.5 truncate">
+            <span className="flex-shrink-0">{formatTxDate(tx.date, language)}</span>
+            {pocketLabel && (
+              <>
+                <span className="flex-shrink-0">•</span>
+                <span className="truncate">{pocketLabel}</span>
+              </>
+            )}
+          </p>
+        </div>
+      </div>
+
+      <div
+        className={`text-sm font-bold tracking-tight ${
+          isInternal
+            ? 'text-slate-600 dark:text-slate-300'
+            : tx.type === 'income'
+            ? 'text-[#10B981]'
+            : 'text-slate-900 dark:text-white'
+        }`}
+      >
+        {isInternal
+          ? formatCurrency(tx.amount)
+          : tx.type === 'income'
+          ? `+${formatCurrency(tx.amount)}`
+          : `-${formatCurrency(tx.amount)}`}
+      </div>
+    </div>
+  );
+});
+HomeTxRow.displayName = 'HomeTxRow';
+
 export const HomeView: React.FC = () => {
   const { user } = useAuth();
   const {
@@ -244,71 +337,47 @@ export const HomeView: React.FC = () => {
     setLiveDate(formatted);
   }, [language]);
 
-  // Dynamic monthly income and expense
-  const now = new Date();
-  const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  // Dynamic monthly income, expense, available balance & top recent transactions (memoized)
+  const { thisMonthIncome, thisMonthExpense, availablePocketBalance, recentTransactions } = useMemo(() => {
+    const now = new Date();
+    const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
-  const thisMonthTransactions = transactions.filter((tx) =>
-    tx.date ? tx.date.startsWith(currentMonthStr) : false
-  );
-
-  const thisMonthIncome = thisMonthTransactions
-    .filter((tx) => tx.type === 'income' && !isInternalPocketTransfer(tx, pockets))
-    .reduce((sum, tx) => sum + tx.amount, 0);
-
-  const thisMonthExpense = thisMonthTransactions
-    .filter((tx) => tx.type === 'expense' && !isInternalPocketTransfer(tx, pockets))
-    .reduce((sum, tx) => sum + tx.amount, 0);
-
-  const availablePocketBalance = pockets
-    .filter((p) => !p.isAsset)
-    .reduce((sum, p) => sum + p.balance, 0);
-
-  const renderTxIcon = (tx: Transaction) => {
-    switch (tx.category) {
-      case 'shopping':
-        return <ShoppingBag className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
-      case 'bill':
-        return <Wifi className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
-      case 'salary':
-        return <ArrowDownLeft className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
-      case 'travel':
-        return <Car className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
-      case 'investment':
-        return <Building2 className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
-      case 'food':
-        return <Utensils className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
-      case 'transfer':
-        return <ArrowRightLeft className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
-      default:
-        if (
-          tx.iconName === 'ArrowRightLeft' ||
-          tx.title?.toLowerCase().includes('transfer') ||
-          tx.title?.toLowerCase().includes('pindah')
-        ) {
-          return <ArrowRightLeft className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
-        }
-        if (tx.type === 'income') {
-          return <ArrowDownLeft className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
-        }
-        if (tx.type === 'expense') {
-          return <ArrowUpRight className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
-        }
-        return <ShoppingBag className="w-5 h-5 text-slate-700 dark:text-white stroke-[2]" />;
+    let income = 0;
+    let expense = 0;
+    for (const tx of transactions) {
+      if (!tx.date || !tx.date.startsWith(currentMonthStr)) continue;
+      if (isInternalPocketTransfer(tx, pockets)) continue;
+      if (tx.type === 'income') {
+        income += tx.amount;
+      } else if (tx.type === 'expense') {
+        expense += tx.amount;
+      }
     }
-  };
 
-  const getTranslatedCategory = (cat: string) => {
-    if (cat === 'shopping') return t('shopping');
-    if (cat === 'bill') return t('bill');
-    if (cat === 'salary') return t('salary');
-    if (cat === 'travel') return t('travel');
-    if (cat === 'investment') return t('investment');
-    if (cat === 'food') return t('food');
-    return cat;
-  };
+    const available = pockets
+      .filter((p) => !p.isAsset)
+      .reduce((sum, p) => sum + p.balance, 0);
 
-  const displayTransactions = transactions.slice(0, 3);
+    const sorted = [...transactions]
+      .sort((a, b) => {
+        const timeA = a.timestamp || (a.date ? new Date(`${a.date} ${a.time || '00:00'}`).getTime() : 0);
+        const timeB = b.timestamp || (b.date ? new Date(`${b.date} ${b.time || '00:00'}`).getTime() : 0);
+        return timeB - timeA;
+      })
+      .slice(0, MAX_HOME_TRANSACTIONS);
+
+    return {
+      thisMonthIncome: income,
+      thisMonthExpense: expense,
+      availablePocketBalance: available,
+      recentTransactions: sorted,
+    };
+  }, [transactions, pockets]);
+
+  const handleStartReorder = useCallback(() => {
+    setIsReorderMode(true);
+  }, []);
+
   const isDefaultCardColor = !balanceCardColor || balanceCardColor === 'default';
 
   return (
@@ -464,10 +533,10 @@ export const HomeView: React.FC = () => {
             <ReorderablePocketCard
               key={pocket.id}
               pocket={pocket}
-              onSelect={() => setSelectedPocket(pocket)}
+              onSelectPocket={setSelectedPocket}
               targetLabel={t('pocket_target_label')}
               isReorderMode={isReorderMode}
-              onStartReorder={() => setIsReorderMode(true)}
+              onStartReorder={handleStartReorder}
             />
           ))}
 
@@ -497,58 +566,29 @@ export const HomeView: React.FC = () => {
           </button>
         </div>
 
-        {/* Scrollable Transaction Cards List ONLY (Aligned directly to navbar border with unclipped shadow) */}
+        {/* Scrollable Transaction Cards List ONLY (Limited to 15 latest items for smooth scrolling) */}
         <div className="flex-1 overflow-y-auto scrollbar-none min-h-0 space-y-2.5 pb-6 sm:pb-8 -mx-2 px-2 pt-1">
-          {[...transactions]
-            .sort((a, b) => {
-              const timeA = a.timestamp || (a.date ? new Date(`${a.date} ${a.time || '00:00'}`).getTime() : 0);
-              const timeB = b.timestamp || (b.date ? new Date(`${b.date} ${b.time || '00:00'}`).getTime() : 0);
-              return timeB - timeA;
-            })
-            .map((tx) => (
-            <div
+          {recentTransactions.map((tx) => (
+            <HomeTxRow
               key={tx.id}
-              onClick={() => setSelectedTransaction(tx)}
-              className="flex items-center justify-between p-3.5 sm:p-4 rounded-[20px] bg-white dark:bg-[#141824] hover:bg-slate-50 dark:hover:bg-[#181D2B] transition-all cursor-pointer group shadow-sm active:scale-[0.99]"
-              title="Click to view, edit, or delete"
-            >
-              <div className="flex items-center space-x-3.5 min-w-0 flex-1 mr-3">
-                <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-[16px] bg-slate-100 dark:bg-[#1C2233] flex items-center justify-center flex-shrink-0">
-                  {renderTxIcon(tx)}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white tracking-tight truncate">
-                    {tx.title}
-                  </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-[#7B88A6] mt-0.5 font-medium flex items-center space-x-1.5 truncate">
-                    <span className="flex-shrink-0">{formatTxDate(tx.date, language)}</span>
-                    {getTxPocketLabel(tx, pockets) && (
-                      <>
-                        <span className="flex-shrink-0">•</span>
-                        <span className="truncate">{getTxPocketLabel(tx, pockets)}</span>
-                      </>
-                    )}
-                  </p>
-                </div>
-              </div>
-
-              <div
-                className={`text-sm font-bold tracking-tight ${
-                  isInternalPocketTransfer(tx, pockets)
-                    ? 'text-slate-600 dark:text-slate-300'
-                    : tx.type === 'income'
-                    ? 'text-[#10B981]'
-                    : 'text-slate-900 dark:text-white'
-                }`}
-              >
-                {isInternalPocketTransfer(tx, pockets)
-                  ? formatCurrency(tx.amount)
-                  : tx.type === 'income'
-                  ? `+${formatCurrency(tx.amount)}`
-                  : `-${formatCurrency(tx.amount)}`}
-              </div>
-            </div>
+              tx={tx}
+              pockets={pockets}
+              language={language}
+              onSelect={setSelectedTransaction}
+            />
           ))}
+
+          {transactions.length > MAX_HOME_TRANSACTIONS && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('transactions')}
+              className="w-full py-3 rounded-[18px] bg-white dark:bg-[#141824] hover:bg-slate-50 dark:hover:bg-[#181D2B] text-xs font-semibold text-[#635BFF] transition-colors shadow-sm cursor-pointer"
+            >
+              {language === 'id'
+                ? `Lihat semua (${transactions.length} transaksi)`
+                : `See all (${transactions.length} transactions)`}
+            </button>
+          )}
         </div>
       </div>
     </div>

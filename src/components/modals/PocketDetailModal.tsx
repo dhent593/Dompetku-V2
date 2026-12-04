@@ -192,8 +192,20 @@ export const PocketDetailModal: React.FC = () => {
   };
 
   const handleDelete = () => {
-    deletePocket(selectedPocket.id);
-    setSelectedPocket(null);
+    if (selectedPocket.balance > 0) {
+      setFeedbackMsg({
+        text:
+          language === 'id'
+            ? 'Kosongkan saldo terlebih dahulu sebelum menghapus kantong.'
+            : 'Empty the pocket balance before deleting it.',
+        isError: true,
+      });
+      return;
+    }
+    const ok = deletePocket(selectedPocket.id);
+    if (ok) {
+      setSelectedPocket(null);
+    }
   };
 
   return (
@@ -357,18 +369,47 @@ export const PocketDetailModal: React.FC = () => {
                 <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/40 flex flex-col space-y-2 mt-1">
                   <div className="flex items-center space-x-2 text-xs text-red-700 dark:text-red-300 font-semibold">
                     <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 flex-shrink-0" />
-                    <span>{t('delete_pocket_confirm_title')}</span>
+                    <span>
+                      {selectedPocket.balance > 0
+                        ? language === 'id'
+                          ? 'Kantong masih memiliki saldo'
+                          : 'Pocket still has a balance'
+                        : t('delete_pocket_confirm_title')}
+                    </span>
                   </div>
                   <p className="text-[11px] text-red-600 dark:text-red-300/80 leading-snug">
-                    {t('delete_pocket_confirm_desc')}
+                    {selectedPocket.balance > 0
+                      ? language === 'id'
+                        ? `Saldo saat ini ${formatCurrency(selectedPocket.balance)}. Pindahkan seluruh saldo ke kantong lain terlebih dahulu sebelum menghapus.`
+                        : `Current balance is ${formatCurrency(selectedPocket.balance)}. Move all funds to another pocket before deleting.`
+                      : t('delete_pocket_confirm_desc')}
                   </p>
                   <div className="flex items-center space-x-2 pt-1">
-                    <button
-                      onClick={handleDelete}
-                      className="flex-1 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer transition-colors shadow-sm"
-                    >
-                      {t('yes_delete')}
-                    </button>
+                    {selectedPocket.balance > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowDeleteConfirm(false);
+                          const other = pockets.filter((p) => p.id !== selectedPocket.id);
+                          if (other.length > 0) {
+                            setTargetPocketId(other[0].id);
+                          }
+                          setMode('transfer');
+                          setAmountInput(formatNumberInput(selectedPocket.balance));
+                          setFeedbackMsg(null);
+                        }}
+                        className="flex-1 py-2 rounded-xl bg-[#635BFF] hover:bg-[#564EE6] text-white text-xs font-bold cursor-pointer transition-colors shadow-sm"
+                      >
+                        {t('move_funds_pocket')}
+                      </button>
+                    ) : (
+                      <button
+                        onClick={handleDelete}
+                        className="flex-1 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer transition-colors shadow-sm"
+                      >
+                        {t('yes_delete')}
+                      </button>
+                    )}
                     <button
                       onClick={() => setShowDeleteConfirm(false)}
                       className="flex-1 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-[#1C2233] text-slate-700 dark:text-[#7B88A6] hover:text-slate-900 dark:hover:text-white text-xs font-semibold cursor-pointer transition-colors"

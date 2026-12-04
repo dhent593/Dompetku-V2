@@ -71,6 +71,33 @@ export async function DELETE(
     const id = params.id;
     const nameParam = req.nextUrl.searchParams.get('name');
 
+    let targetPocket: { id: string; balance: number } | null = null;
+    if (UUID_REGEX.test(id)) {
+      const { data } = await client
+        .from('pockets')
+        .select('id, balance')
+        .eq('id', id)
+        .eq('user_id', user.id)
+        .maybeSingle();
+      targetPocket = data;
+    } else if (nameParam || id) {
+      const lookupName = nameParam || id;
+      const { data } = await client
+        .from('pockets')
+        .select('id, balance')
+        .eq('name', lookupName)
+        .eq('user_id', user.id)
+        .maybeSingle();
+      targetPocket = data;
+    }
+
+    if (targetPocket && Number(targetPocket.balance) > 0) {
+      return NextResponse.json(
+        { error: 'Kantong tidak dapat dihapus selama saldo masih lebih dari Rp0.' },
+        { status: 400 }
+      );
+    }
+
     if (UUID_REGEX.test(id)) {
       await client.from('pockets').delete().eq('id', id).eq('user_id', user.id);
     } else if (nameParam) {

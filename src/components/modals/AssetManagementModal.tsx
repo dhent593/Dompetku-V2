@@ -27,11 +27,12 @@ import { AssetItem } from '@/types';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
 
 export const AssetManagementModal: React.FC = () => {
-  const { activeModal, setActiveModal, assets, addAsset, deleteAsset, pockets } = useFinance();
+  const { activeModal, setActiveModal, assets, addAsset, deleteAsset, pockets, transactions } = useFinance();
   const { language } = useLanguage();
 
   const [activeTab, setActiveTab] = useState<'list' | 'add'>('list');
   const [filterCategory, setFilterCategory] = useState<string>('all');
+  const [confirmDeleteAssetId, setConfirmDeleteAssetId] = useState<string | null>(null);
 
   // Form State
   const [name, setName] = useState('');
@@ -273,52 +274,116 @@ export const AssetManagementModal: React.FC = () => {
                   const gain = ast.currentValue - ast.purchasePrice;
                   const pct =
                     ast.purchasePrice > 0 ? ((gain / ast.purchasePrice) * 100).toFixed(1) : '0';
+                  const isConfirming = confirmDeleteAssetId === ast.id;
+                  const hasFundingTx =
+                    transactions.some(
+                      (tx) =>
+                        tx.title === `Beli Aset: ${ast.name}` &&
+                        tx.category === 'investment' &&
+                        tx.type === 'expense'
+                    ) || Boolean(ast.pocketId && ast.pocketId !== 'none');
 
                   return (
                     <div
                       key={ast.id}
-                      className="p-3.5 rounded-2xl bg-white dark:bg-[#141824] shadow-xs flex items-center justify-between"
+                      className="p-3.5 rounded-2xl bg-white dark:bg-[#141824] shadow-xs flex flex-col gap-2.5"
                     >
-                      <div className="flex items-center space-x-3">
-                        <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-[#1C2233] flex items-center justify-center text-[#635BFF] flex-shrink-0">
-                          {categoryIcons[ast.category]}
-                        </div>
-                        <div>
-                          <h4 className="text-xs font-bold text-slate-900 dark:text-white">{ast.name}</h4>
-                          <span className="text-[11px] text-slate-500 dark:text-[#7B88A6] block">
-                            {categoryLabels[ast.category][language === 'id' ? 'id' : 'en']}{' '}
-                            {ast.purchaseDate && `• ${ast.purchaseDate}`}
-                          </span>
-                          {ast.notes && (
-                            <span className="text-[10px] text-slate-400 block mt-0.5">
-                              {ast.notes}
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center space-x-3">
+                          <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-[#1C2233] flex items-center justify-center text-[#635BFF] flex-shrink-0">
+                            {categoryIcons[ast.category]}
+                          </div>
+                          <div>
+                            <h4 className="text-xs font-bold text-slate-900 dark:text-white">{ast.name}</h4>
+                            <span className="text-[11px] text-slate-500 dark:text-[#7B88A6] block">
+                              {categoryLabels[ast.category][language === 'id' ? 'id' : 'en']}{' '}
+                              {ast.purchaseDate && `• ${ast.purchaseDate}`}
                             </span>
-                          )}
+                            {ast.notes && (
+                              <span className="text-[10px] text-slate-400 block mt-0.5">
+                                {ast.notes}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center space-x-2">
+                          <div className="text-right">
+                            <span className="text-xs font-extrabold text-slate-900 dark:text-white block">
+                              {formatCurrency(ast.currentValue)}
+                            </span>
+                            <span
+                              className={`text-[10px] font-semibold ${
+                                gain >= 0
+                                  ? 'text-emerald-600 dark:text-[#10B981]'
+                                  : 'text-red-500'
+                              }`}
+                            >
+                              {gain >= 0 ? `+${pct}%` : `${pct}%`}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDeleteAssetId(isConfirming ? null : ast.id)
+                            }
+                            className="w-7 h-7 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 text-slate-400 hover:text-red-600 flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
 
-                      <div className="flex items-center space-x-2">
-                        <div className="text-right">
-                          <span className="text-xs font-extrabold text-slate-900 dark:text-white block">
-                            {formatCurrency(ast.currentValue)}
-                          </span>
-                          <span
-                            className={`text-[10px] font-semibold ${
-                              gain >= 0
-                                ? 'text-emerald-600 dark:text-[#10B981]'
-                                : 'text-red-500'
-                            }`}
-                          >
-                            {gain >= 0 ? `+${pct}%` : `${pct}%`}
-                          </span>
+                      {isConfirming && (
+                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800/70 flex flex-col gap-1.5">
+                          <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                            {hasFundingTx
+                              ? language === 'id'
+                                ? 'Kembalikan dana pembelian ke kantong saat menghapus aset ini?'
+                                : 'Refund purchase funds back to pocket when deleting this asset?'
+                              : language === 'id'
+                                ? 'Hapus catatan aset ini?'
+                                : 'Delete this asset record?'}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {hasFundingTx && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  deleteAsset(ast.id, true);
+                                  setConfirmDeleteAssetId(null);
+                                }}
+                                className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer transition-colors"
+                              >
+                                {language === 'id' ? 'Hapus & Kembalikan Saldo' : 'Delete & Refund'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                deleteAsset(ast.id, false);
+                                setConfirmDeleteAssetId(null);
+                              }}
+                              className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white cursor-pointer transition-colors"
+                            >
+                              {hasFundingTx
+                                ? language === 'id'
+                                  ? 'Hapus Catatan Saja'
+                                  : 'Delete Record Only'
+                                : language === 'id'
+                                  ? 'Hapus'
+                                  : 'Delete'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteAssetId(null)}
+                              className="text-[11px] font-semibold px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#1C2233] text-slate-600 dark:text-slate-300 cursor-pointer"
+                            >
+                              {language === 'id' ? 'Batal' : 'Cancel'}
+                            </button>
+                          </div>
                         </div>
-                        <button
-                          onClick={() => deleteAsset(ast.id)}
-                          className="w-7 h-7 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 text-slate-400 hover:text-red-600 flex items-center justify-center transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      )}
                     </div>
                   );
                 })

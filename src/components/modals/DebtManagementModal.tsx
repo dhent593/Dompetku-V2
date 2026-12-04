@@ -23,11 +23,12 @@ import { DebtItem } from '@/types';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
 
 export const DebtManagementModal: React.FC = () => {
-  const { activeModal, setActiveModal, debts, pockets, addDebt, payDebtInstallment, deleteDebt } = useFinance();
+  const { activeModal, setActiveModal, debts, pockets, transactions, addDebt, payDebtInstallment, deleteDebt } = useFinance();
   const { t, language } = useLanguage();
 
   const [activeTab, setActiveTab] = useState<'list' | 'add'>('list');
   const [selectedDebtForPay, setSelectedDebtForPay] = useState<DebtItem | null>(null);
+  const [confirmDeleteDebtId, setConfirmDeleteDebtId] = useState<string | null>(null);
   const [payAmount, setPayAmount] = useState<string>('');
   const [selectedPocketId, setSelectedPocketId] = useState<string>('');
   const [feedbackMsg, setFeedbackMsg] = useState<{ text: string; isError: boolean } | null>(null);
@@ -479,7 +480,10 @@ export const DebtManagementModal: React.FC = () => {
                             {dueInfo.label}
                           </span>
                           <button
-                            onClick={() => deleteDebt(d.id)}
+                            type="button"
+                            onClick={() =>
+                              setConfirmDeleteDebtId(confirmDeleteDebtId === d.id ? null : d.id)
+                            }
                             className="w-6 h-6 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 text-slate-400 hover:text-red-600 flex items-center justify-center transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -513,6 +517,67 @@ export const DebtManagementModal: React.FC = () => {
                       </div>
 
                       {/* Action */}
+                      {confirmDeleteDebtId === d.id && (() => {
+                        const hasPayments =
+                          (d.paidInstallments || 0) > 0 ||
+                          Boolean(d.paymentHistory && d.paymentHistory.length > 0) ||
+                          transactions.some(
+                            (tx) =>
+                              tx.title === `Cicilan: ${d.title}` &&
+                              tx.category === 'bill' &&
+                              tx.type === 'expense'
+                          );
+                        return (
+                          <div className="pt-2 border-t border-slate-100 dark:border-slate-800/70 flex flex-col gap-1.5">
+                            <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                              {hasPayments
+                                ? language === 'id'
+                                  ? 'Kembalikan saldo cicilan yang sudah dibayar ke kantong asal?'
+                                  : 'Refund paid installments back to source pocket(s)?'
+                                : language === 'id'
+                                  ? 'Hapus catatan hutang/cicilan ini?'
+                                  : 'Delete this debt/installment record?'}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {hasPayments && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    deleteDebt(d.id, true);
+                                    setConfirmDeleteDebtId(null);
+                                  }}
+                                  className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer transition-colors"
+                                >
+                                  {language === 'id' ? 'Hapus & Kembalikan Saldo' : 'Delete & Refund'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  deleteDebt(d.id, false);
+                                  setConfirmDeleteDebtId(null);
+                                }}
+                                className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white cursor-pointer transition-colors"
+                              >
+                                {hasPayments
+                                  ? language === 'id'
+                                    ? 'Hapus Catatan Saja'
+                                    : 'Delete Record Only'
+                                  : language === 'id'
+                                    ? 'Hapus'
+                                    : 'Delete'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteDebtId(null)}
+                                className="text-[11px] font-semibold px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#1C2233] text-slate-600 dark:text-slate-300 cursor-pointer"
+                              >
+                                {language === 'id' ? 'Batal' : 'Cancel'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
                       {!isPaidOff && (
                         <div className="pt-1 flex items-center justify-between">
                           <span className="text-[10px] text-slate-500 dark:text-[#7B88A6] flex items-center space-x-1">

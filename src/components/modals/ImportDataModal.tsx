@@ -96,7 +96,7 @@ export const ImportDataModal: React.FC = () => {
     setFileName(file.name);
 
     try {
-      const parsed = await parseImportFile(file, pockets, transactions);
+      const parsed = await parseImportFile(file, pockets, transactions, language);
       if (parsed.rows.length === 0) {
         setError(
           language === 'id'

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   Transaction,
   CategorySummary,
@@ -29,6 +29,7 @@ import {
   INITIAL_WISHLISTS,
 } from '@/lib/dummyData';
 import { useAuth } from './AuthContext';
+import { useLanguage } from './LanguageContext';
 import { SupabaseService } from '@/lib/supabaseService';
 
 interface FinanceContextType {
@@ -83,8 +84,6 @@ interface FinanceContextType {
   updatePocket: (id: string, updates: Partial<Omit<Pocket, 'id' | 'createdAt'>>) => Pocket | null;
   deletePocket: (id: string) => boolean;
   reorderPockets: (newPockets: Pocket[]) => void;
-  transferToPocket: (pocketId: string, amount: number) => boolean;
-  withdrawFromPocket: (pocketId: string, amount: number) => boolean;
   transferBetweenPockets: (
     fromPocketId: string,
     toPocketId: string,
@@ -92,15 +91,13 @@ interface FinanceContextType {
     note?: string,
     date?: string
   ) => boolean;
-  transferMoney: (recipient: string, amount: number, note?: string) => boolean;
-  withdrawMoney: (amount: number, bankName?: string) => boolean;
   addDebt: (debt: Omit<DebtItem, 'id' | 'createdAt'>) => DebtItem;
   updateDebt: (id: string, updates: Partial<Omit<DebtItem, 'id' | 'createdAt'>>) => DebtItem | null;
-  deleteDebt: (id: string) => boolean;
+  deleteDebt: (id: string, refundPayments?: boolean) => boolean;
   payDebtInstallment: (debtId: string, amount: number, pocketId?: string, debtTitle?: string) => boolean;
   addAsset: (asset: Omit<AssetItem, 'id' | 'createdAt'>) => AssetItem;
   updateAsset: (id: string, updates: Partial<Omit<AssetItem, 'id' | 'createdAt'>>) => AssetItem | null;
-  deleteAsset: (id: string) => boolean;
+  deleteAsset: (id: string, refundToPocket?: boolean) => boolean;
   setCategoryBudget: (category: Transaction['category'], monthlyLimit: number) => CategoryBudget;
   deleteCategoryBudget: (category: Transaction['category']) => boolean;
   filteredTransactions: Transaction[];
@@ -108,13 +105,19 @@ interface FinanceContextType {
   importTransactions: (payload: BatchImportRequest) => Promise<BatchImportResult>;
   balanceCardColor: string;
   setBalanceCardColor: (color: string) => void;
+  syncWarning: string | null;
+  dismissSyncWarning: () => void;
+  retrySync: () => Promise<void>;
 }
 
 const FinanceContext = createContext<FinanceContextType | undefined>(undefined);
 
 export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const { user, updateUser } = useAuth();
+  const { language } = useLanguage();
   const [balanceCardColor, setBalanceCardColorState] = useState<string>(() => dataService.getBalanceCardColor());
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
+  const syncWarningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>(() => dataService.getTransactions());
   const [cards, setCards] = useState<PaymentCard[]>(() => dataService.getCards());
   const [pockets, setPockets] = useState<Pocket[]>(() => dataService.getPockets());
@@ -237,13 +240,26 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const isRemoteAccount = Boolean(user?.email && user.email !== 'smith@example.com');
 
+  const dismissSyncWarning = useCallback(() => {
+    if (syncWarningTimerRef.current) {
+      clearTimeout(syncWarningTimerRef.current);
+      syncWarningTimerRef.current = null;
+    }
+    setSyncWarning(null);
+  }, []);
+
   const syncFromSupabase = useCallback(async () => {
     if (!user?.email || user.email === 'smith@example.com') return;
     try {
       const payload = await SupabaseService.syncAll();
       if (!payload) return;
 
-      const activePockets = payload.pockets || [];
+      // Preserve browser-local pocket ordering across server refreshes
+      const localPockets = dataService.getPockets();
+      const localOrderMap = new Map(localPockets.map((p, idx) => [p.id, p.order ?? idx]));
+      const activePockets = [...(payload.pockets || [])]
+        .sort((a, b) => (localOrderMap.get(a.id) ?? 9999) - (localOrderMap.get(b.id) ?? 9999))
+        .map((p, idx) => ({ ...p, order: localOrderMap.get(p.id) ?? idx }));
       setPockets(activePockets);
 
       const mappedTx = (payload.transactions || [])
@@ -285,6 +301,28 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       console.warn('Sync from server:', err);
     }
   }, [user?.email]);
+
+  const handleSyncFailure = useCallback(
+    async (actionLabel: string, err?: unknown) => {
+      console.warn(`Supabase sync failed [${actionLabel}]:`, err);
+      const msg =
+        language === 'en'
+          ? `Sync failed (${actionLabel}). Refreshing server state so your data stays consistent.`
+          : `Gagal sinkron ke server (${actionLabel}). Data disinkronkan ulang agar tetap konsisten.`;
+      setSyncWarning(msg);
+      if (syncWarningTimerRef.current) clearTimeout(syncWarningTimerRef.current);
+      syncWarningTimerRef.current = setTimeout(() => {
+        setSyncWarning(null);
+      }, 7000);
+      await syncFromSupabase();
+    },
+    [language, syncFromSupabase]
+  );
+
+  const retrySync = useCallback(async () => {
+    dismissSyncWarning();
+    await syncFromSupabase();
+  }, [dismissSyncWarning, syncFromSupabase]);
 
   useEffect(() => {
     if (!user?.email) {
@@ -394,8 +432,12 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           if (result.pockets) applyServerPockets(result.pockets);
           return result.transaction.id;
         }
+        await handleSyncFailure(language === 'en' ? 'add transaction' : 'tambah transaksi');
         return null;
-      })();
+      })().catch(async (err) => {
+        await handleSyncFailure(language === 'en' ? 'add transaction' : 'tambah transaksi', err);
+        return null;
+      });
 
       pendingCreationRef.current.set(newTx.id, creationPromise);
       creationPromise.finally(() => pendingCreationRef.current.delete(newTx.id));
@@ -439,10 +481,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           recipient: serverRecipientId ?? null,
           note: updated.note,
         });
-        if (res?.pockets) {
+        if (!res) {
+          await handleSyncFailure(language === 'en' ? 'update transaction' : 'ubah transaksi');
+          return;
+        }
+        if (res.pockets) {
           applyServerPockets(res.pockets);
         }
-      })().catch(console.error);
+      })().catch((err) =>
+        handleSyncFailure(language === 'en' ? 'update transaction' : 'ubah transaksi', err)
+      );
     }
 
     return updated;
@@ -460,10 +508,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       (async () => {
         const serverId = await resolveServerId(id);
         const res = await SupabaseService.deleteTransaction(serverId);
-        if (res?.pockets) {
+        if (!res) {
+          await handleSyncFailure(language === 'en' ? 'delete transaction' : 'hapus transaksi');
+          return;
+        }
+        if (res.pockets) {
           applyServerPockets(res.pockets);
         }
-      })().catch(console.error);
+      })().catch((err) =>
+        handleSyncFailure(language === 'en' ? 'delete transaction' : 'hapus transaksi', err)
+      );
     }
 
     return ok;
@@ -474,13 +528,19 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setCards(dataService.getCards());
     updateUser(dataService.getUser());
     if (isRemoteAccount) {
-      const p = SupabaseService.createCard(cardData).then((sbCard) => {
-        if (sbCard) {
-          replaceLocalIdInState(newCard.id, sbCard.id, 'card');
-          return sbCard.id;
-        }
-        return null;
-      });
+      const p = SupabaseService.createCard(cardData)
+        .then(async (sbCard) => {
+          if (sbCard) {
+            replaceLocalIdInState(newCard.id, sbCard.id, 'card');
+            return sbCard.id;
+          }
+          await handleSyncFailure(language === 'en' ? 'add card' : 'tambah rekening');
+          return null;
+        })
+        .catch(async (err) => {
+          await handleSyncFailure(language === 'en' ? 'add card' : 'tambah rekening', err);
+          return null;
+        });
       pendingCreationRef.current.set(newCard.id, p);
       p.finally(() => pendingCreationRef.current.delete(newCard.id));
     }
@@ -494,8 +554,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       updateUser(dataService.getUser());
       if (isRemoteAccount) {
         resolveServerId(id)
-          .then((sid) => SupabaseService.updateCard(sid, updates))
-          .catch(console.error);
+          .then(async (sid) => {
+            const ok = await SupabaseService.updateCard(sid, updates);
+            if (!ok) await handleSyncFailure(language === 'en' ? 'update card' : 'ubah rekening');
+          })
+          .catch((err) => handleSyncFailure(language === 'en' ? 'update card' : 'ubah rekening', err));
       }
     }
     return updated;
@@ -508,8 +571,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       updateUser(dataService.getUser());
       if (isRemoteAccount) {
         resolveServerId(id)
-          .then((sid) => SupabaseService.deleteCard(sid))
-          .catch(console.error);
+          .then(async (sid) => {
+            const res = await SupabaseService.deleteCard(sid);
+            if (!res) await handleSyncFailure(language === 'en' ? 'delete card' : 'hapus rekening');
+          })
+          .catch((err) => handleSyncFailure(language === 'en' ? 'delete card' : 'hapus rekening', err));
       }
     }
     return ok;
@@ -521,8 +587,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     updateUser(dataService.getUser());
     if (isRemoteAccount) {
       resolveServerId(id)
-        .then((sid) => SupabaseService.updateCard(sid, { isDefault: true }))
-        .catch(console.error);
+        .then(async (sid) => {
+          const ok = await SupabaseService.updateCard(sid, { isDefault: true });
+          if (!ok) await handleSyncFailure(language === 'en' ? 'set default card' : 'ubah rekening utama');
+        })
+        .catch((err) => handleSyncFailure(language === 'en' ? 'set default card' : 'ubah rekening utama', err));
     }
   };
 
@@ -555,7 +624,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
               note: initialLocalTx.note,
             }
           : undefined
-      ).then((res) => {
+      ).then(async (res) => {
         if (res?.pocket) {
           replaceLocalIdInState(created.id, res.pocket.id, 'pocket');
           if (initialLocalTx && res.transaction) {
@@ -571,6 +640,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           }
           return res.pocket.id;
         }
+        await handleSyncFailure(language === 'en' ? 'create pocket' : 'buat kantong');
+        return null;
+      }).catch(async (err) => {
+        await handleSyncFailure(language === 'en' ? 'create pocket' : 'buat kantong', err);
         return null;
       });
       pendingCreationRef.current.set(created.id, p);
@@ -589,8 +662,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       }
       if (isRemoteAccount) {
         resolveServerId(id)
-          .then((sid) => SupabaseService.updatePocket(sid, updates))
-          .catch(console.error);
+          .then(async (sid) => {
+            const ok = await SupabaseService.updatePocket(sid, updates);
+            if (!ok) await handleSyncFailure(language === 'en' ? 'update pocket' : 'ubah kantong');
+          })
+          .catch((err) => handleSyncFailure(language === 'en' ? 'update pocket' : 'ubah kantong', err));
       }
     }
     return updated;
@@ -608,8 +684,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       }
       if (isRemoteAccount) {
         resolveServerId(id)
-          .then((sid) => SupabaseService.deletePocket(sid, target?.name))
-          .catch(console.error);
+          .then(async (sid) => {
+            const ok = await SupabaseService.deletePocket(sid, target?.name);
+            if (!ok) await handleSyncFailure(language === 'en' ? 'delete pocket' : 'hapus kantong');
+          })
+          .catch((err) => handleSyncFailure(language === 'en' ? 'delete pocket' : 'hapus kantong', err));
       }
     }
     return ok;
@@ -620,68 +699,6 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setPockets(ordered);
     dataService.savePockets(ordered);
   }, []);
-
-  const transferToPocket = (pocketId: string, amount: number): boolean => {
-    const prevIds = new Set(dataService.getTransactions().map((t) => t.id));
-    const ok = dataService.transferToPocket(pocketId, amount);
-    if (ok) {
-      const updatedPockets = dataService.getPockets();
-      const updatedTxs = dataService.getTransactions();
-      const createdTx = updatedTxs.find((t) => !prevIds.has(t.id));
-      setPockets(updatedPockets);
-      setTransactions(updatedTxs);
-      updateUser(dataService.getUser());
-      const updatedSelected = updatedPockets.find((p) => p.id === pocketId) || null;
-      setSelectedPocket(updatedSelected);
-
-      if (isRemoteAccount && createdTx) {
-        resolveServerId(pocketId)
-          .then((sid) =>
-            SupabaseService.createTransaction({
-              ...createdTx,
-              pocketId: sid,
-            })
-          )
-          .then((res) => {
-            if (res?.transaction) replaceLocalIdInState(createdTx.id, res.transaction.id, 'tx');
-            if (res?.pockets) applyServerPockets(res.pockets);
-          })
-          .catch(console.error);
-      }
-    }
-    return ok;
-  };
-
-  const withdrawFromPocket = (pocketId: string, amount: number): boolean => {
-    const prevIds = new Set(dataService.getTransactions().map((t) => t.id));
-    const ok = dataService.withdrawFromPocket(pocketId, amount);
-    if (ok) {
-      const updatedPockets = dataService.getPockets();
-      const updatedTxs = dataService.getTransactions();
-      const createdTx = updatedTxs.find((t) => !prevIds.has(t.id));
-      setPockets(updatedPockets);
-      setTransactions(updatedTxs);
-      updateUser(dataService.getUser());
-      const updatedSelected = updatedPockets.find((p) => p.id === pocketId) || null;
-      setSelectedPocket(updatedSelected);
-
-      if (isRemoteAccount && createdTx) {
-        resolveServerId(pocketId)
-          .then((sid) =>
-            SupabaseService.createTransaction({
-              ...createdTx,
-              pocketId: sid,
-            })
-          )
-          .then((res) => {
-            if (res?.transaction) replaceLocalIdInState(createdTx.id, res.transaction.id, 'tx');
-            if (res?.pockets) applyServerPockets(res.pockets);
-          })
-          .catch(console.error);
-      }
-    }
-    return ok;
-  };
 
   const transferBetweenPockets = (
     fromPocketId: string,
@@ -726,8 +743,12 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           if (res.pockets) applyServerPockets(res.pockets);
           return res.transaction.id;
         }
+        await handleSyncFailure(language === 'en' ? 'transfer funds' : 'pindah dana');
         return null;
-      })();
+      })().catch(async (err) => {
+        await handleSyncFailure(language === 'en' ? 'transfer funds' : 'pindah dana', err);
+        return null;
+      });
 
       pendingCreationRef.current.set(tx.id, creationPromise);
       creationPromise.finally(() => pendingCreationRef.current.delete(tx.id));
@@ -736,48 +757,23 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     return true;
   };
 
-  const transferMoney = (recipient: string, amount: number, note?: string): boolean => {
-    if (amount <= 0 || amount > user.balance) return false;
-    addTransaction({
-      title: `Transfer to ${recipient}`,
-      category: 'transfer',
-      amount,
-      type: 'expense',
-      pocketId: pockets[0]?.id,
-      note: note || `Fund transfer to ${recipient}`,
-    });
-    return true;
-  };
-
-  const withdrawMoney = (amount: number, bankName: string = 'Bank Account'): boolean => {
-    const primaryPocket = pockets.find((p) => !p.isAsset) || pockets[0];
-    if (amount <= 0 || !primaryPocket || amount > primaryPocket.balance) {
-      return false;
-    }
-
-    addTransaction({
-      title: `Withdraw to ${bankName}`,
-      category: 'other',
-      amount,
-      type: 'expense',
-      pocketId: primaryPocket.id,
-      note: `Funds withdrawn to linked account`,
-    });
-
-    return true;
-  };
-
   const addDebt = (debt: Omit<DebtItem, 'id' | 'createdAt'>): DebtItem => {
     const created = dataService.addDebt(debt);
     setDebts(dataService.getDebts());
     if (isRemoteAccount) {
-      const p = SupabaseService.createDebt(debt).then((sbDebt) => {
-        if (sbDebt) {
-          replaceLocalIdInState(created.id, sbDebt.id, 'debt');
-          return sbDebt.id;
-        }
-        return null;
-      });
+      const p = SupabaseService.createDebt(debt)
+        .then(async (sbDebt) => {
+          if (sbDebt) {
+            replaceLocalIdInState(created.id, sbDebt.id, 'debt');
+            return sbDebt.id;
+          }
+          await handleSyncFailure(language === 'en' ? 'add debt' : 'tambah hutang');
+          return null;
+        })
+        .catch(async (err) => {
+          await handleSyncFailure(language === 'en' ? 'add debt' : 'tambah hutang', err);
+          return null;
+        });
       pendingCreationRef.current.set(created.id, p);
       p.finally(() => pendingCreationRef.current.delete(created.id));
     }
@@ -789,20 +785,41 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setDebts(dataService.getDebts());
     if (updated && isRemoteAccount) {
       resolveServerId(id)
-        .then((sid) => SupabaseService.updateDebt(sid, updates))
-        .catch(console.error);
+        .then(async (sid) => {
+          const ok = await SupabaseService.updateDebt(sid, updates);
+          if (!ok) await handleSyncFailure(language === 'en' ? 'update debt' : 'ubah hutang');
+        })
+        .catch((err) => handleSyncFailure(language === 'en' ? 'update debt' : 'ubah hutang', err));
     }
     return updated;
   };
 
-  const deleteDebt = (id: string): boolean => {
-    const res = dataService.deleteDebt(id);
+  const deleteDebt = (id: string, refundPayments = false): boolean => {
+    const res = dataService.deleteDebt(id, refundPayments);
     if (res) {
       setDebts(dataService.getDebts());
+      if (refundPayments) {
+        setPockets(dataService.getPockets());
+        setTransactions(dataService.getTransactions());
+        updateUser(dataService.getUser());
+      }
       if (isRemoteAccount) {
         resolveServerId(id)
-          .then((sid) => SupabaseService.deleteDebt(sid))
-          .catch(console.error);
+          .then(async (sid) => {
+            const srv = await SupabaseService.deleteDebt(sid, refundPayments);
+            if (!srv?.ok) {
+              await handleSyncFailure(language === 'en' ? 'delete debt' : 'hapus hutang');
+              return;
+            }
+            if (srv.pockets) applyServerPockets(srv.pockets);
+            if (srv.deletedTransactionIds && srv.deletedTransactionIds.length > 0) {
+              const delSet = new Set(srv.deletedTransactionIds);
+              const nextTxs = dataService.getTransactions().filter((t) => !delSet.has(t.id));
+              dataService.saveTransactions(nextTxs);
+              setTransactions(nextTxs);
+            }
+          })
+          .catch((err) => handleSyncFailure(language === 'en' ? 'delete debt' : 'hapus hutang', err));
       }
     }
     return res;
@@ -839,13 +856,19 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           createdTx?.time,
           createdTx?.timestamp
         );
-        if (res?.transaction && createdTx) {
+        if (!res) {
+          await handleSyncFailure(language === 'en' ? 'pay installment' : 'bayar cicilan');
+          return;
+        }
+        if (res.transaction && createdTx) {
           replaceLocalIdInState(createdTx.id, res.transaction.id, 'tx');
         }
-        if (res?.pockets) {
+        if (res.pockets) {
           applyServerPockets(res.pockets);
         }
-      })().catch(console.error);
+      })().catch((err) =>
+        handleSyncFailure(language === 'en' ? 'pay installment' : 'bayar cicilan', err)
+      );
     }
 
     return true;
@@ -866,13 +889,19 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (isRemoteAccount) {
-      const pAsset = SupabaseService.createAsset(asset).then((sbAsset) => {
-        if (sbAsset) {
-          replaceLocalIdInState(created.id, sbAsset.id, 'asset');
-          return sbAsset.id;
-        }
-        return null;
-      });
+      const pAsset = SupabaseService.createAsset(asset)
+        .then(async (sbAsset) => {
+          if (sbAsset) {
+            replaceLocalIdInState(created.id, sbAsset.id, 'asset');
+            return sbAsset.id;
+          }
+          await handleSyncFailure(language === 'en' ? 'add asset' : 'tambah aset');
+          return null;
+        })
+        .catch(async (err) => {
+          await handleSyncFailure(language === 'en' ? 'add asset' : 'tambah aset', err);
+          return null;
+        });
       pendingCreationRef.current.set(created.id, pAsset);
       pAsset.finally(() => pendingCreationRef.current.delete(created.id));
 
@@ -892,12 +921,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
             pocketId: sidPocket,
             pocketName: createdTx.pocketName,
           })
-        ).then((res) => {
+        ).then(async (res) => {
           if (res?.transaction) {
             replaceLocalIdInState(createdTx.id, res.transaction.id, 'tx');
             if (res.pockets) applyServerPockets(res.pockets);
             return res.transaction.id;
           }
+          await handleSyncFailure(language === 'en' ? 'record asset purchase' : 'catat beli aset');
+          return null;
+        }).catch(async (err) => {
+          await handleSyncFailure(language === 'en' ? 'record asset purchase' : 'catat beli aset', err);
           return null;
         });
         pendingCreationRef.current.set(createdTx.id, pTx);
@@ -913,20 +946,41 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setAssets(dataService.getAssets());
     if (isRemoteAccount) {
       resolveServerId(id)
-        .then((sid) => SupabaseService.updateAsset(sid, updates))
-        .catch(console.error);
+        .then(async (sid) => {
+          const ok = await SupabaseService.updateAsset(sid, updates);
+          if (!ok) await handleSyncFailure(language === 'en' ? 'update asset' : 'ubah aset');
+        })
+        .catch((err) => handleSyncFailure(language === 'en' ? 'update asset' : 'ubah aset', err));
     }
     return updated;
   };
 
-  const deleteAsset = (id: string): boolean => {
-    const res = dataService.deleteAsset(id);
+  const deleteAsset = (id: string, refundToPocket = false): boolean => {
+    const res = dataService.deleteAsset(id, refundToPocket);
     if (res) {
       setAssets(dataService.getAssets());
+      if (refundToPocket) {
+        setPockets(dataService.getPockets());
+        setTransactions(dataService.getTransactions());
+        updateUser(dataService.getUser());
+      }
       if (isRemoteAccount) {
         resolveServerId(id)
-          .then((sid) => SupabaseService.deleteAsset(sid))
-          .catch(console.error);
+          .then(async (sid) => {
+            const srv = await SupabaseService.deleteAsset(sid, refundToPocket);
+            if (!srv?.ok) {
+              await handleSyncFailure(language === 'en' ? 'delete asset' : 'hapus aset');
+              return;
+            }
+            if (srv.pockets) applyServerPockets(srv.pockets);
+            if (srv.deletedTransactionIds && srv.deletedTransactionIds.length > 0) {
+              const delSet = new Set(srv.deletedTransactionIds);
+              const nextTxs = dataService.getTransactions().filter((t) => !delSet.has(t.id));
+              dataService.saveTransactions(nextTxs);
+              setTransactions(nextTxs);
+            }
+          })
+          .catch((err) => handleSyncFailure(language === 'en' ? 'delete asset' : 'hapus aset', err));
       }
     }
     return res;
@@ -936,7 +990,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     const res = dataService.setCategoryBudget(category, monthlyLimit);
     setBudgets(dataService.getBudgets());
     if (isRemoteAccount) {
-      SupabaseService.saveBudget(category, monthlyLimit).catch(console.error);
+      SupabaseService.saveBudget(category, monthlyLimit)
+        .then(async (ok) => {
+          if (!ok) await handleSyncFailure(language === 'en' ? 'save budget' : 'simpan anggaran');
+        })
+        .catch((err) => handleSyncFailure(language === 'en' ? 'save budget' : 'simpan anggaran', err));
     }
     return res;
   };
@@ -946,7 +1004,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     if (res) {
       setBudgets(dataService.getBudgets());
       if (isRemoteAccount) {
-        SupabaseService.deleteBudget(category).catch(console.error);
+        SupabaseService.deleteBudget(category)
+          .then(async (ok) => {
+            if (!ok) await handleSyncFailure(language === 'en' ? 'delete budget' : 'hapus anggaran');
+          })
+          .catch((err) => handleSyncFailure(language === 'en' ? 'delete budget' : 'hapus anggaran', err));
       }
     }
     return res;
@@ -956,13 +1018,19 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     const newNote = dataService.addNote(note);
     setNotes(dataService.getNotes());
     if (isRemoteAccount) {
-      const p = SupabaseService.createNote(note).then((sbNote) => {
-        if (sbNote) {
-          replaceLocalIdInState(newNote.id, sbNote.id, 'note');
-          return sbNote.id;
-        }
-        return null;
-      });
+      const p = SupabaseService.createNote(note)
+        .then(async (sbNote) => {
+          if (sbNote) {
+            replaceLocalIdInState(newNote.id, sbNote.id, 'note');
+            return sbNote.id;
+          }
+          await handleSyncFailure(language === 'en' ? 'add note' : 'tambah catatan');
+          return null;
+        })
+        .catch(async (err) => {
+          await handleSyncFailure(language === 'en' ? 'add note' : 'tambah catatan', err);
+          return null;
+        });
       pendingCreationRef.current.set(newNote.id, p);
       p.finally(() => pendingCreationRef.current.delete(newNote.id));
     }
@@ -975,8 +1043,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       setNotes(dataService.getNotes());
       if (isRemoteAccount) {
         resolveServerId(id)
-          .then((sid) => SupabaseService.updateNote(sid, updates))
-          .catch(console.error);
+          .then(async (sid) => {
+            const ok = await SupabaseService.updateNote(sid, updates);
+            if (!ok) await handleSyncFailure(language === 'en' ? 'update note' : 'ubah catatan');
+          })
+          .catch((err) => handleSyncFailure(language === 'en' ? 'update note' : 'ubah catatan', err));
       }
     }
     return res;
@@ -988,8 +1059,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       setNotes(dataService.getNotes());
       if (isRemoteAccount) {
         resolveServerId(id)
-          .then((sid) => SupabaseService.deleteNote(sid))
-          .catch(console.error);
+          .then(async (sid) => {
+            const ok = await SupabaseService.deleteNote(sid);
+            if (!ok) await handleSyncFailure(language === 'en' ? 'delete note' : 'hapus catatan');
+          })
+          .catch((err) => handleSyncFailure(language === 'en' ? 'delete note' : 'hapus catatan', err));
       }
     }
     return res;
@@ -999,13 +1073,19 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     const newItem = dataService.addWishlistItem(item);
     setWishlists((prev) => [newItem, ...prev.filter((w) => w.id !== newItem.id)]);
     if (isRemoteAccount) {
-      const p = SupabaseService.createWishlist(item).then((sbWish) => {
-        if (sbWish) {
-          replaceLocalIdInState(newItem.id, sbWish.id, 'wish');
-          return sbWish.id;
-        }
-        return null;
-      });
+      const p = SupabaseService.createWishlist(item)
+        .then(async (sbWish) => {
+          if (sbWish) {
+            replaceLocalIdInState(newItem.id, sbWish.id, 'wish');
+            return sbWish.id;
+          }
+          await handleSyncFailure(language === 'en' ? 'add wishlist' : 'tambah impian');
+          return null;
+        })
+        .catch(async (err) => {
+          await handleSyncFailure(language === 'en' ? 'add wishlist' : 'tambah impian', err);
+          return null;
+        });
       pendingCreationRef.current.set(newItem.id, p);
       p.finally(() => pendingCreationRef.current.delete(newItem.id));
     }
@@ -1017,8 +1097,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setWishlists((prev) => prev.map((w) => (w.id === id ? { ...w, ...updates } : w)));
     if (isRemoteAccount) {
       resolveServerId(id)
-        .then((sid) => SupabaseService.updateWishlist(sid, updates))
-        .catch(console.error);
+        .then(async (sid) => {
+          const ok = await SupabaseService.updateWishlist(sid, updates);
+          if (!ok) await handleSyncFailure(language === 'en' ? 'update wishlist' : 'ubah impian');
+        })
+        .catch((err) => handleSyncFailure(language === 'en' ? 'update wishlist' : 'ubah impian', err));
     }
     return res;
   };
@@ -1028,8 +1111,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setWishlists((prev) => prev.filter((w) => w.id !== id));
     if (isRemoteAccount) {
       resolveServerId(id)
-        .then((sid) => SupabaseService.deleteWishlist(sid))
-        .catch(console.error);
+        .then(async (sid) => {
+          const ok = await SupabaseService.deleteWishlist(sid);
+          if (!ok) await handleSyncFailure(language === 'en' ? 'delete wishlist' : 'hapus impian');
+        })
+        .catch((err) => handleSyncFailure(language === 'en' ? 'delete wishlist' : 'hapus impian', err));
     }
     return true;
   };
@@ -1140,87 +1226,112 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     return serverRes;
   };
 
-  const filteredTransactions = transactions
-    .filter((tx) => {
-      if (!searchQuery.trim()) return true;
-      const query = searchQuery.toLowerCase();
-      return (
-        tx.title.toLowerCase().includes(query) ||
-        tx.category.toLowerCase().includes(query) ||
-        (tx.note && tx.note.toLowerCase().includes(query)) ||
-        tx.amount.toString().includes(query)
-      );
-    })
-    .sort((a, b) => {
-      const timeA = a.timestamp || (a.date ? new Date(`${a.date} ${a.time || '00:00'}`).getTime() : 0);
-      const timeB = b.timestamp || (b.date ? new Date(`${b.date} ${b.time || '00:00'}`).getTime() : 0);
-      return timeB - timeA;
-    });
+  const filteredTransactions = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return transactions
+      .filter((tx) => {
+        if (!query) return true;
+        return (
+          tx.title.toLowerCase().includes(query) ||
+          tx.category.toLowerCase().includes(query) ||
+          (tx.note && tx.note.toLowerCase().includes(query)) ||
+          tx.amount.toString().includes(query)
+        );
+      })
+      .sort((a, b) => {
+        const timeA = a.timestamp || (a.date ? new Date(`${a.date} ${a.time || '00:00'}`).getTime() : 0);
+        const timeB = b.timestamp || (b.date ? new Date(`${b.date} ${b.time || '00:00'}`).getTime() : 0);
+        return timeB - timeA;
+      });
+  }, [transactions, searchQuery]);
+
+  const contextValue = useMemo<FinanceContextType>(
+    () => ({
+      transactions,
+      categories,
+      cards,
+      pockets,
+      selectedPocket,
+      setSelectedPocket,
+      debts,
+      assets,
+      budgets,
+      notes,
+      setNotes,
+      addNote,
+      updateNote,
+      deleteNote,
+      wishlists,
+      setWishlists,
+      addWishlistItem,
+      updateWishlistItem,
+      deleteWishlistItem,
+      activeTab,
+      setActiveTab,
+      goBackTab,
+      tabHistory,
+      activeModal,
+      setActiveModal,
+      selectedTransaction,
+      setSelectedTransaction,
+      searchQuery,
+      setSearchQuery,
+      addTransaction,
+      updateTransaction,
+      deleteTransaction,
+      addCard,
+      updateCard,
+      deleteCard,
+      setDefaultCard,
+      addPocket,
+      updatePocket,
+      deletePocket,
+      reorderPockets,
+      transferBetweenPockets,
+      addDebt,
+      updateDebt,
+      deleteDebt,
+      payDebtInstallment,
+      addAsset,
+      updateAsset,
+      deleteAsset,
+      setCategoryBudget,
+      deleteCategoryBudget,
+      filteredTransactions,
+      resetData,
+      importTransactions,
+      balanceCardColor,
+      setBalanceCardColor,
+      syncWarning,
+      dismissSyncWarning,
+      retrySync,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      user,
+      transactions,
+      categories,
+      cards,
+      pockets,
+      selectedPocket,
+      debts,
+      assets,
+      budgets,
+      notes,
+      wishlists,
+      activeTab,
+      tabHistory,
+      activeModal,
+      selectedTransaction,
+      searchQuery,
+      filteredTransactions,
+      balanceCardColor,
+      syncWarning,
+    ]
+  );
 
   return (
-    <FinanceContext.Provider
-      value={{
-        transactions,
-        categories,
-        cards,
-        pockets,
-        selectedPocket,
-        setSelectedPocket,
-        debts,
-        assets,
-        budgets,
-        notes,
-        setNotes,
-        addNote,
-        updateNote,
-        deleteNote,
-        wishlists,
-        setWishlists,
-        addWishlistItem,
-        updateWishlistItem,
-        deleteWishlistItem,
-        activeTab,
-        setActiveTab,
-        goBackTab,
-        tabHistory,
-        activeModal,
-        setActiveModal,
-        selectedTransaction,
-        setSelectedTransaction,
-        searchQuery,
-        setSearchQuery,
-        addTransaction,
-        updateTransaction,
-        deleteTransaction,
-        addCard,
-        updateCard,
-        deleteCard,
-        setDefaultCard,
-        addPocket,
-        updatePocket,
-        deletePocket,
-        reorderPockets,
-        transferToPocket,
-        withdrawFromPocket,
-        transferBetweenPockets,
-        transferMoney,
-        withdrawMoney,
-        addDebt,
-        updateDebt,
-        deleteDebt,
-        payDebtInstallment,
-        addAsset,
-        updateAsset,
-        deleteAsset,
-        setCategoryBudget,
-        deleteCategoryBudget,
-        filteredTransactions,
-        resetData,
-        importTransactions,
-        balanceCardColor,
-        setBalanceCardColor,
-      }}
-    >
+    <FinanceContext.Provider value={contextValue}>
       {children}
     </FinanceContext.Provider>
   );

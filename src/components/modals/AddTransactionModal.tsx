@@ -31,7 +31,8 @@ export const AddTransactionModal: React.FC = () => {
 
   useEffect(() => {
     if (pockets.length > 0) {
-      setSelectedPocketId((prev) => (pockets.some((p) => p.id === prev) ? prev : pockets[0].id));
+      const preferredDefault = pockets.find((p) => !p.isAsset) || pockets[0];
+      setSelectedPocketId((prev) => (pockets.some((p) => p.id === prev) ? prev : preferredDefault.id));
     } else {
       setSelectedPocketId('');
     }
@@ -198,8 +199,10 @@ export const AddTransactionModal: React.FC = () => {
                     }}
                     options={pockets.map((pkt) => ({
                       value: pkt.id,
-                      label: pkt.name,
-                      badge: `Saldo: ${formatCurrency(pkt.balance)}`,
+                      label: pkt.isAsset
+                        ? `${pkt.name} (${language === 'id' ? 'Aset' : 'Asset'})`
+                        : pkt.name,
+                      badge: `${language === 'id' ? 'Saldo' : 'Balance'}: ${formatCurrency(pkt.balance)}`,
                     }))}
                     placeholder={type === 'income' ? t('select_dest_pocket') : t('select_source_pocket')}
                   />

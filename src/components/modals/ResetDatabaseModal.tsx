@@ -21,7 +21,7 @@ import { SupabaseService } from '@/lib/supabaseService';
 export const ResetDatabaseModal: React.FC = () => {
   const { activeModal, setActiveModal, resetData } = useFinance();
   const { user } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -43,7 +43,11 @@ export const ResetDatabaseModal: React.FC = () => {
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!password.trim()) {
-      setError('Silakan masukkan password untuk konfirmasi');
+      setError(
+        language === 'id'
+          ? 'Silakan masukkan password untuk konfirmasi'
+          : 'Please enter your password to confirm'
+      );
       return;
     }
 
@@ -55,7 +59,11 @@ export const ResetDatabaseModal: React.FC = () => {
 
       if (isDemo) {
         if (password.trim() !== 'password123' && password.trim() !== '1234') {
-          setError('Password salah. Demo password: password123 atau PIN: 1234');
+          setError(
+            language === 'id'
+              ? 'Password salah. Demo password: password123 atau PIN: 1234'
+              : 'Incorrect password. Demo password: password123 or PIN: 1234'
+          );
           setLoading(false);
           return;
         }
@@ -63,7 +71,12 @@ export const ResetDatabaseModal: React.FC = () => {
         // Verify password and wipe Supabase data atomically on the server
         const res = await SupabaseService.resetUserData(password.trim());
         if (!res.success) {
-          setError(res.error || 'Password salah. Verifikasi akun gagal.');
+          setError(
+            res.error ||
+              (language === 'id'
+                ? 'Password salah. Verifikasi akun gagal.'
+                : 'Incorrect password. Account verification failed.')
+          );
           setLoading(false);
           return;
         }
@@ -78,7 +91,12 @@ export const ResetDatabaseModal: React.FC = () => {
       }, 1400);
     } catch (err: any) {
       console.error('Error resetting database:', err);
-      setError(err?.message || 'Terjadi kesalahan saat mereset database.');
+      setError(
+        err?.message ||
+          (language === 'id'
+            ? 'Terjadi kesalahan saat mereset database.'
+            : 'An error occurred while resetting the database.')
+      );
     } finally {
       setLoading(false);
     }
@@ -131,10 +149,12 @@ export const ResetDatabaseModal: React.FC = () => {
                   <CheckCircle2 className="w-8 h-8 stroke-[2.2]" />
                 </div>
                 <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                  Database Berhasil Direset!
+                  {language === 'id' ? 'Database Berhasil Direset!' : 'Database Successfully Reset!'}
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-[#7B88A6] max-w-[240px]">
-                  Semua data transaksi dan catatan telah dibersihkan kembali ke kondisi awal.
+                  {language === 'id'
+                    ? 'Semua data transaksi dan catatan telah dibersihkan kembali ke kondisi awal.'
+                    : 'All transactions and records have been cleared back to their initial state.'}
                 </p>
               </div>
             ) : (
@@ -143,10 +163,18 @@ export const ResetDatabaseModal: React.FC = () => {
                 <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200/60 dark:border-red-900/30 text-xs text-red-700 dark:text-red-300 flex flex-col space-y-1.5">
                   <span className="font-bold flex items-center space-x-1.5">
                     <Trash2 className="w-4 h-4 text-red-600 dark:text-red-400" />
-                    <span>Peringatan Penting:</span>
+                    <span>{language === 'id' ? 'Peringatan Penting:' : 'Important Warning:'}</span>
                   </span>
                   <p className="leading-relaxed text-[11px] text-red-600/90 dark:text-red-300/80">
-                    Tindakan ini akan <strong>menghapus permanen</strong> seluruh riwayat transaksi, catatan hutang, portofolio aset, anggaran, dan rekening dari database. Data yang sudah dihapus tidak dapat dipulihkan.
+                    {language === 'id' ? (
+                      <>
+                        Tindakan ini akan <strong>menghapus permanen</strong> seluruh riwayat transaksi, catatan hutang, portofolio aset, anggaran, dan rekening dari database. Data yang sudah dihapus tidak dapat dipulihkan.
+                      </>
+                    ) : (
+                      <>
+                        This action will <strong>permanently delete</strong> all transaction history, debt records, asset portfolio, budgets, and bank accounts from the database. Deleted data cannot be recovered.
+                      </>
+                    )}
                   </p>
                 </div>
 
@@ -154,7 +182,7 @@ export const ResetDatabaseModal: React.FC = () => {
                 <div className="flex flex-col space-y-1.5">
                   <label className="text-xs font-semibold text-slate-600 dark:text-[#7B88A6] flex items-center space-x-1.5">
                     <Lock className="w-3.5 h-3.5" />
-                    <span>Konfirmasi Password Akun</span>
+                    <span>{language === 'id' ? 'Konfirmasi Password Akun' : 'Confirm Account Password'}</span>
                   </label>
                   <div className="relative">
                     <input
@@ -164,7 +192,9 @@ export const ResetDatabaseModal: React.FC = () => {
                         setPassword(e.target.value);
                         setError(null);
                       }}
-                      placeholder="Masukkan password akun Anda..."
+                      placeholder={
+                        language === 'id' ? 'Masukkan password akun Anda...' : 'Enter your account password...'
+                      }
                       disabled={loading}
                       className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-[#1C2233] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#4A5568] border border-slate-200 dark:border-transparent focus:outline-none focus:ring-2 focus:ring-red-500 transition-all pr-11"
                     />
@@ -182,7 +212,8 @@ export const ResetDatabaseModal: React.FC = () => {
                     </button>
                   </div>
                   <p className="text-[10px] text-slate-400 dark:text-[#687593]">
-                    Akun: <span className="font-semibold text-slate-700 dark:text-slate-300">{user.email}</span>
+                    {language === 'id' ? 'Akun:' : 'Account:'}{' '}
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">{user.email}</span>
                   </p>
                 </div>
 
@@ -215,7 +246,7 @@ export const ResetDatabaseModal: React.FC = () => {
                     {loading ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Mereset...</span>
+                        <span>{language === 'id' ? 'Mereset...' : 'Resetting...'}</span>
                       </>
                     ) : (
                       <>
