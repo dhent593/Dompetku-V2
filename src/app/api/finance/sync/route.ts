@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import type { Transaction, YearlySummary } from '@/types';
 import {
   getAuthenticatedSupabase,
   applySessionCookies,
@@ -13,6 +14,7 @@ import {
   mapNoteRow,
   mapWishlistRow,
 } from '@/lib/server/financeMappers';
+import { isInternalPocketTransfer } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,9 +25,15 @@ export async function GET() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    // Load last 6 full calendar months of transactions for fast initial sync
+    const now = new Date();
+    const windowStart = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+    const syncWindowStart = `${windowStart.getFullYear()}-${String(windowStart.getMonth() + 1).padStart(2, '0')}-01`;
+
     const [
       pocketsRes,
-      txRes,
+      txRecentRes,
+      txMetaRes,
       cardsRes,
       debtsRes,
       debtPaymentsRes,
@@ -39,8 +47,13 @@ export async function GET() {
         .from('transactions')
         .select('*')
         .eq('user_id', user.id)
+        .gte('date', syncWindowStart)
         .order('date', { ascending: false })
         .order('created_at', { ascending: false }),
+      client
+        .from('transactions')
+        .select('date, amount, type, category, recipient, title, note')
+        .eq('user_id', user.id),
       client.from('payment_cards').select('*').eq('user_id', user.id).order('is_default', { ascending: false }),
       client.from('debts').select('*').eq('user_id', user.id).order('due_date', { ascending: true }),
       client.from('debt_payments').select('*').eq('user_id', user.id).order('date', { ascending: false }),
@@ -55,10 +68,39 @@ export async function GET() {
       client.from('wishlists').select('*').eq('user_id', user.id).order('created_at', { ascending: false }),
     ]);
 
+    const mappedPockets = (pocketsRes.data || []).map(mapPocketRow);
+    const availableMonthsSet = new Set<string>();
+    const yearlyTotals: Record<string, YearlySummary> = {};
+
+    for (const row of txMetaRes.data || []) {
+      const dateStr = typeof row.date === 'string' ? row.date : '';
+      if (dateStr.length >= 7) {
+        availableMonthsSet.add(dateStr.slice(0, 7));
+      }
+      if (dateStr.length >= 4) {
+        const yearKey = dateStr.slice(0, 4);
+        if (!yearlyTotals[yearKey]) {
+          yearlyTotals[yearKey] = { income: 0, expense: 0 };
+        }
+        const isTransfer = isInternalPocketTransfer(row as unknown as Transaction, mappedPockets);
+        if (!isTransfer) {
+          const amt = Number(row.amount || 0);
+          if (row.type === 'income') {
+            yearlyTotals[yearKey].income += amt;
+          } else if (row.type === 'expense') {
+            yearlyTotals[yearKey].expense += amt;
+          }
+        }
+      }
+    }
+
     const payments = debtPaymentsRes.data || [];
     const res = NextResponse.json({
-      pockets: (pocketsRes.data || []).map(mapPocketRow),
-      transactions: (txRes.data || []).map(mapTransactionRow),
+      pockets: mappedPockets,
+      transactions: (txRecentRes.data || []).map(mapTransactionRow),
+      availableMonths: Array.from(availableMonthsSet).sort().reverse(),
+      yearlyTotals,
+      syncWindowStart,
       cards: (cardsRes.data || []).map(mapCardRow),
       debts: (debtsRes.data || []).map((d) => mapDebtRow(d, payments)),
       assets: (assetsRes.data || []).map(mapAssetRow),

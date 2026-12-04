@@ -59,7 +59,17 @@ function getSplinePath(points: { x: number; y: number }[]): { linePath: string; 
 }
 
 export const AnalyticsView: React.FC = () => {
-  const { setActiveTab, transactions, pockets, setSelectedTransaction, budgets, setActiveModal } = useFinance();
+  const {
+    setActiveTab,
+    transactions,
+    pockets,
+    setSelectedTransaction,
+    budgets,
+    setActiveModal,
+    yearlyTotals,
+    isYearLoaded,
+    ensureYearLoaded,
+  } = useFinance();
   const { language, t } = useLanguage();
   const [activeType, setActiveType] = useState<AnalyticType>('expenses');
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('monthly');
@@ -193,9 +203,19 @@ export const AnalyticsView: React.FC = () => {
 
   const selectedPeriod = periods[selectedIndex] || periods[periods.length - 1];
 
+  // Fetch full transactions for older years on demand when viewing yearly analytics
+  useEffect(() => {
+    if (timeFilter === 'yearly' && selectedPeriod?.key) {
+      void ensureYearLoaded(selectedPeriod.key);
+    }
+  }, [timeFilter, selectedPeriod?.key, ensureYearLoaded]);
+
   // Aggregated amounts for the chart curve across all periods in view
   const chartAmounts = React.useMemo(() => {
     return periods.map((p) => {
+      if (timeFilter === 'yearly' && !isYearLoaded(p.key) && yearlyTotals[p.key]) {
+        return activeType === 'expenses' ? yearlyTotals[p.key].expense : yearlyTotals[p.key].income;
+      }
       return transactions
         .filter(
           (tx) =>
@@ -205,7 +225,7 @@ export const AnalyticsView: React.FC = () => {
         )
         .reduce((sum, tx) => sum + tx.amount, 0);
     });
-  }, [periods, transactions, activeType, pockets]);
+  }, [periods, transactions, activeType, pockets, timeFilter, isYearLoaded, yearlyTotals]);
 
   // Coordinate calculations
   const maxVal = Math.max(...chartAmounts, 0);
@@ -234,16 +254,32 @@ export const AnalyticsView: React.FC = () => {
   }, [transactions, selectedPeriod]);
 
   const totalPeriodExpense = React.useMemo(() => {
+    if (
+      timeFilter === 'yearly' &&
+      selectedPeriod &&
+      !isYearLoaded(selectedPeriod.key) &&
+      yearlyTotals[selectedPeriod.key]
+    ) {
+      return yearlyTotals[selectedPeriod.key].expense;
+    }
     return selectedPeriodTx
       .filter((tx) => tx.type === 'expense' && !isInternalPocketTransfer(tx, pockets))
       .reduce((sum, tx) => sum + tx.amount, 0);
-  }, [selectedPeriodTx, pockets]);
+  }, [selectedPeriodTx, pockets, timeFilter, selectedPeriod, isYearLoaded, yearlyTotals]);
 
   const totalPeriodIncome = React.useMemo(() => {
+    if (
+      timeFilter === 'yearly' &&
+      selectedPeriod &&
+      !isYearLoaded(selectedPeriod.key) &&
+      yearlyTotals[selectedPeriod.key]
+    ) {
+      return yearlyTotals[selectedPeriod.key].income;
+    }
     return selectedPeriodTx
       .filter((tx) => tx.type === 'income' && !isInternalPocketTransfer(tx, pockets))
       .reduce((sum, tx) => sum + tx.amount, 0);
-  }, [selectedPeriodTx, pockets]);
+  }, [selectedPeriodTx, pockets, timeFilter, selectedPeriod, isYearLoaded, yearlyTotals]);
 
   const netCashflow = totalPeriodIncome - totalPeriodExpense;
 

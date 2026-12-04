@@ -10,6 +10,7 @@ import type {
   WishlistItem,
   BatchImportRequest,
   BatchImportResult,
+  YearlySummary,
 } from '@/types';
 
 async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
@@ -32,6 +33,9 @@ async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
 export interface SyncPayload {
   pockets: Pocket[];
   transactions: Transaction[];
+  availableMonths?: string[];
+  yearlyTotals?: Record<string, YearlySummary>;
+  syncWindowStart?: string;
   cards: PaymentCard[];
   debts: DebtItem[];
   assets: AssetItem[];
@@ -203,6 +207,45 @@ export class SupabaseService {
   // ========================================================
   // 4. TRANSACTIONS
   // ========================================================
+  static async fetchTransactionsByMonth(month: string): Promise<Transaction[] | null> {
+    try {
+      const res = await apiFetch<{ transactions: Transaction[] }>(
+        `/api/finance/transactions?month=${encodeURIComponent(month)}`,
+        { method: 'GET' }
+      );
+      return res.transactions || [];
+    } catch {
+      return null;
+    }
+  }
+
+  static async fetchTransactionsByYear(year: string): Promise<Transaction[] | null> {
+    try {
+      const res = await apiFetch<{ transactions: Transaction[] }>(
+        `/api/finance/transactions?year=${encodeURIComponent(year)}`,
+        { method: 'GET' }
+      );
+      return res.transactions || [];
+    } catch {
+      return null;
+    }
+  }
+
+  static async fetchAllTransactions(searchQuery?: string): Promise<Transaction[] | null> {
+    try {
+      const qs = searchQuery?.trim()
+        ? `?q=${encodeURIComponent(searchQuery.trim())}`
+        : '?all=true';
+      const res = await apiFetch<{ transactions: Transaction[] }>(
+        `/api/finance/transactions${qs}`,
+        { method: 'GET' }
+      );
+      return res.transactions || [];
+    } catch {
+      return null;
+    }
+  }
+
   static async createTransaction(
     tx: Omit<Transaction, 'id'>
   ): Promise<{ transaction: Transaction; pockets: Pocket[] } | null> {

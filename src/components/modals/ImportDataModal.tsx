@@ -20,6 +20,7 @@ import { useFinance } from '@/context/FinanceContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { snappyGelVariants, snappyBackdropVariants } from '@/lib/animationConfig';
 import { formatCurrency, formatNumberInput, parseNumberInput, formatTxDate } from '@/lib/utils';
+import { dataService } from '@/lib/dataService';
 import {
   parseImportFile,
   downloadExcelImportTemplate,
@@ -34,7 +35,15 @@ interface PocketMappingState extends DetectedPocketConfig {
 }
 
 export const ImportDataModal: React.FC = () => {
-  const { activeModal, setActiveModal, pockets, transactions, importTransactions } = useFinance();
+  const {
+    activeModal,
+    setActiveModal,
+    pockets,
+    transactions,
+    importTransactions,
+    isMonthLoaded,
+    ensureMonthLoaded,
+  } = useFinance();
   const { language, t } = useLanguage();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -96,7 +105,7 @@ export const ImportDataModal: React.FC = () => {
     setFileName(file.name);
 
     try {
-      const parsed = await parseImportFile(file, pockets, transactions, language);
+      let parsed = await parseImportFile(file, pockets, transactions, language);
       if (parsed.rows.length === 0) {
         setError(
           language === 'id'
@@ -105,6 +114,19 @@ export const ImportDataModal: React.FC = () => {
         );
         setParsing(false);
         return;
+      }
+
+      // Ensure older months present in the spreadsheet are fetched for accurate duplicate detection
+      const missingMonths = Array.from(
+        new Set(
+          parsed.rows
+            .map((r) => (r.date && r.date.length >= 7 ? r.date.slice(0, 7) : ''))
+            .filter((ym) => ym && !isMonthLoaded(ym))
+        )
+      );
+      if (missingMonths.length > 0) {
+        await Promise.all(missingMonths.map((ym) => ensureMonthLoaded(ym)));
+        parsed = await parseImportFile(file, pockets, dataService.getTransactions(), language);
       }
 
       setParseResult(parsed);

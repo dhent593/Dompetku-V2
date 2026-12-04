@@ -14,9 +14,10 @@ import {
   WishlistItem,
   BatchImportRequest,
   BatchImportResult,
+  YearlySummary,
 } from '@/types';
 import { dataService } from '@/lib/dataService';
-import { computeTxDateGroup, getCategoryIconName, getLocalDateString } from '@/lib/utils';
+import { computeTxDateGroup, getCategoryIconName, getLocalDateString, matchesTransactionSearch } from '@/lib/utils';
 import {
   CATEGORY_SUMMARIES,
   INITIAL_TRANSACTIONS,
@@ -108,6 +109,14 @@ interface FinanceContextType {
   syncWarning: string | null;
   dismissSyncWarning: () => void;
   retrySync: () => Promise<void>;
+  availableMonths: string[];
+  yearlyTotals: Record<string, YearlySummary>;
+  isLoadingTransactions: boolean;
+  isMonthLoaded: (yearMonth: string) => boolean;
+  isYearLoaded: (year: string) => boolean;
+  ensureMonthLoaded: (yearMonth: string) => Promise<void>;
+  ensureYearLoaded: (year: string) => Promise<void>;
+  ensureAllTransactionsLoaded: (searchQuery?: string) => Promise<void>;
 }
 
 const FinanceContext = createContext<FinanceContextType | undefined>(undefined);
@@ -133,6 +142,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [serverAvailableMonths, setServerAvailableMonths] = useState<string[]>([]);
+  const [yearlyTotals, setYearlyTotals] = useState<Record<string, YearlySummary>>({});
+  const [isLoadingTransactions, setIsLoadingTransactions] = useState<boolean>(false);
+
+  // Tracks which months/years have been fetched into client state for remote accounts
+  const loadedMonthsRef = useRef<Set<string>>(new Set());
+  const loadedYearsRef = useRef<Set<string>>(new Set());
+  const allTransactionsLoadedRef = useRef<boolean>(false);
 
   // Maps temporary local IDs (e.g. tx_..., pkt_...) to server UUIDs and awaits in-flight creations
   const idMapRef = useRef<Map<string, string>>(new Map());
@@ -281,6 +298,24 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       setNotes(payload.notes || []);
       setWishlists(payload.wishlists || []);
 
+      // Record initial 6-month sync window coverage and server aggregates
+      const loadedSet = new Set<string>();
+      if (payload.syncWindowStart && /^\d{4}-\d{2}-\d{2}$/.test(payload.syncWindowStart)) {
+        const [sy, sm] = payload.syncWindowStart.split('-').map(Number);
+        const nowD = new Date();
+        const cursor = new Date(sy, sm - 1, 1);
+        const endMonth = new Date(nowD.getFullYear(), nowD.getMonth(), 1);
+        while (cursor <= endMonth) {
+          loadedSet.add(`${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`);
+          cursor.setMonth(cursor.getMonth() + 1);
+        }
+      }
+      loadedMonthsRef.current = loadedSet;
+      loadedYearsRef.current = new Set();
+      allTransactionsLoadedRef.current = false;
+      setServerAvailableMonths(payload.availableMonths || []);
+      setYearlyTotals(payload.yearlyTotals || {});
+
       dataService.savePockets(activePockets);
       dataService.saveTransactions(mappedTx);
       dataService.saveCards(payload.cards || []);
@@ -323,6 +358,127 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     dismissSyncWarning();
     await syncFromSupabase();
   }, [dismissSyncWarning, syncFromSupabase]);
+
+  const mergeTransactionsIntoState = useCallback((incoming: Transaction[]) => {
+    if (!incoming || incoming.length === 0) return;
+    const existing = dataService.getTransactions();
+    const byId = new Map<string, Transaction>();
+    for (const tx of existing) {
+      byId.set(tx.id, tx);
+    }
+    for (const tx of incoming) {
+      byId.set(tx.id, {
+        ...tx,
+        dateGroup: computeTxDateGroup(tx.date),
+      });
+    }
+    const merged = Array.from(byId.values()).sort((a, b) => {
+      const timeA = a.timestamp || (a.date ? new Date(`${a.date} ${a.time || '00:00'}`).getTime() : 0);
+      const timeB = b.timestamp || (b.date ? new Date(`${b.date} ${b.time || '00:00'}`).getTime() : 0);
+      return timeB - timeA;
+    });
+    dataService.saveTransactions(merged);
+    setTransactions(merged);
+  }, []);
+
+  const isMonthLoaded = useCallback(
+    (yearMonth: string): boolean => {
+      if (!isRemoteAccount) return true;
+      if (allTransactionsLoadedRef.current) return true;
+      return loadedMonthsRef.current.has(yearMonth);
+    },
+    [isRemoteAccount]
+  );
+
+  const isYearLoaded = useCallback(
+    (year: string): boolean => {
+      if (!isRemoteAccount) return true;
+      if (allTransactionsLoadedRef.current) return true;
+      return loadedYearsRef.current.has(year);
+    },
+    [isRemoteAccount]
+  );
+
+  const ensureMonthLoaded = useCallback(
+    async (yearMonth: string): Promise<void> => {
+      if (!isRemoteAccount || !/^\d{4}-\d{2}$/.test(yearMonth)) return;
+      if (allTransactionsLoadedRef.current || loadedMonthsRef.current.has(yearMonth)) return;
+
+      setIsLoadingTransactions(true);
+      try {
+        const rows = await SupabaseService.fetchTransactionsByMonth(yearMonth);
+        if (rows) {
+          loadedMonthsRef.current.add(yearMonth);
+          mergeTransactionsIntoState(rows);
+        }
+      } finally {
+        setIsLoadingTransactions(false);
+      }
+    },
+    [isRemoteAccount, mergeTransactionsIntoState]
+  );
+
+  const ensureYearLoaded = useCallback(
+    async (year: string): Promise<void> => {
+      if (!isRemoteAccount || !/^\d{4}$/.test(year)) return;
+      if (allTransactionsLoadedRef.current || loadedYearsRef.current.has(year)) return;
+
+      setIsLoadingTransactions(true);
+      try {
+        const rows = await SupabaseService.fetchTransactionsByYear(year);
+        if (rows) {
+          loadedYearsRef.current.add(year);
+          for (let m = 1; m <= 12; m++) {
+            loadedMonthsRef.current.add(`${year}-${String(m).padStart(2, '0')}`);
+          }
+          mergeTransactionsIntoState(rows);
+        }
+      } finally {
+        setIsLoadingTransactions(false);
+      }
+    },
+    [isRemoteAccount, mergeTransactionsIntoState]
+  );
+
+  const ensureAllTransactionsLoaded = useCallback(
+    async (queryStr?: string): Promise<void> => {
+      if (!isRemoteAccount) return;
+      if (allTransactionsLoadedRef.current) return;
+
+      setIsLoadingTransactions(true);
+      try {
+        const rows = await SupabaseService.fetchAllTransactions(queryStr);
+        if (rows) {
+          if (!queryStr?.trim()) {
+            allTransactionsLoadedRef.current = true;
+            for (const ym of serverAvailableMonths) {
+              loadedMonthsRef.current.add(ym);
+            }
+          }
+          mergeTransactionsIntoState(rows);
+        }
+      } finally {
+        setIsLoadingTransactions(false);
+      }
+    },
+    [isRemoteAccount, mergeTransactionsIntoState, serverAvailableMonths]
+  );
+
+  const availableMonths = useMemo(() => {
+    const monthSet = new Set<string>();
+    for (const ym of serverAvailableMonths) {
+      // Only trust server snapshot for months not yet loaded into live state
+      if (!loadedMonthsRef.current.has(ym)) {
+        monthSet.add(ym);
+      }
+    }
+    for (const tx of transactions) {
+      if (tx.date && tx.date.length >= 7) {
+        monthSet.add(tx.date.slice(0, 7));
+      }
+    }
+    return Array.from(monthSet).sort().reverse();
+  }, [serverAvailableMonths, transactions]);
 
   useEffect(() => {
     if (!user?.email) {
@@ -1147,6 +1303,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       setWishlists([]);
       setCategories(CATEGORY_SUMMARIES);
       setSelectedPocket(null);
+      setServerAvailableMonths([]);
+      setYearlyTotals({});
+      loadedMonthsRef.current = new Set();
+      loadedYearsRef.current = new Set();
+      allTransactionsLoadedRef.current = false;
       dataService.savePockets([]);
       dataService.saveTransactions([]);
       dataService.saveCards([]);
@@ -1227,23 +1388,15 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   };
 
   const filteredTransactions = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
+    const query = searchQuery.trim();
     return transactions
-      .filter((tx) => {
-        if (!query) return true;
-        return (
-          tx.title.toLowerCase().includes(query) ||
-          tx.category.toLowerCase().includes(query) ||
-          (tx.note && tx.note.toLowerCase().includes(query)) ||
-          tx.amount.toString().includes(query)
-        );
-      })
+      .filter((tx) => matchesTransactionSearch(tx, query, pockets))
       .sort((a, b) => {
         const timeA = a.timestamp || (a.date ? new Date(`${a.date} ${a.time || '00:00'}`).getTime() : 0);
         const timeB = b.timestamp || (b.date ? new Date(`${b.date} ${b.time || '00:00'}`).getTime() : 0);
         return timeB - timeA;
       });
-  }, [transactions, searchQuery]);
+  }, [transactions, searchQuery, pockets]);
 
   const contextValue = useMemo<FinanceContextType>(
     () => ({
@@ -1305,6 +1458,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       syncWarning,
       dismissSyncWarning,
       retrySync,
+      availableMonths,
+      yearlyTotals,
+      isLoadingTransactions,
+      isMonthLoaded,
+      isYearLoaded,
+      ensureMonthLoaded,
+      ensureYearLoaded,
+      ensureAllTransactionsLoaded,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -1327,6 +1488,9 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       filteredTransactions,
       balanceCardColor,
       syncWarning,
+      availableMonths,
+      yearlyTotals,
+      isLoadingTransactions,
     ]
   );
 

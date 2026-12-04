@@ -9,6 +9,72 @@ import {
   mapTransactionRow,
   reconcilePocketBalances,
 } from '@/lib/server/financeMappers';
+import { matchesTransactionSearch } from '@/lib/utils';
+
+export async function GET(req: NextRequest) {
+  try {
+    const { client, user, refreshedSession } = await getAuthenticatedSupabase();
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const month = req.nextUrl.searchParams.get('month');
+    const year = req.nextUrl.searchParams.get('year');
+    const q = req.nextUrl.searchParams.get('q')?.trim() || '';
+    const loadAll = req.nextUrl.searchParams.get('all') === 'true';
+
+    let query = client
+      .from('transactions')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('date', { ascending: false })
+      .order('created_at', { ascending: false });
+
+    if (month) {
+      if (!/^\d{4}-\d{2}$/.test(month)) {
+        return NextResponse.json({ error: 'Invalid month format (expected YYYY-MM)' }, { status: 400 });
+      }
+      const [yStr, mStr] = month.split('-');
+      const yNum = Number(yStr);
+      const mNum = Number(mStr);
+      const lastDay = new Date(yNum, mNum, 0).getDate();
+      const startDate = `${month}-01`;
+      const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
+      query = query.gte('date', startDate).lte('date', endDate);
+    } else if (year) {
+      if (!/^\d{4}$/.test(year)) {
+        return NextResponse.json({ error: 'Invalid year format (expected YYYY)' }, { status: 400 });
+      }
+      query = query.gte('date', `${year}-01-01`).lte('date', `${year}-12-31`);
+    } else if (!q && !loadAll) {
+      // Default safety window when no filter is given
+      const now = new Date();
+      const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      query = query.gte('date', `${ym}-01`);
+    }
+
+    const [{ data, error }, pockets] = await Promise.all([
+      query,
+      q ? fetchUserPockets(client, user.id) : Promise.resolve([]),
+    ]);
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+
+    let mapped = (data || []).map(mapTransactionRow);
+    if (q) {
+      mapped = mapped.filter((tx) => matchesTransactionSearch(tx, q, pockets));
+    }
+
+    const res = NextResponse.json({ transactions: mapped });
+    applySessionCookies(res, refreshedSession);
+    return res;
+  } catch (err) {
+    console.error('Fetch transactions API error:', err);
+    return NextResponse.json({ error: 'Server error' }, { status: 500 });
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {

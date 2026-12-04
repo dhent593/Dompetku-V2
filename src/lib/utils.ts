@@ -211,4 +211,54 @@ export function computeTxTimestamp(dateStr: string, referenceTimestamp?: number)
   return isNaN(d.getTime()) ? Date.now() : d.getTime();
 }
 
+const CATEGORY_SEARCH_KEYWORDS: Record<Transaction['category'], string> = {
+  food: 'food makan makanan jajan kuliner',
+  shopping: 'shopping belanja beli barang',
+  bill: 'bill tagihan wifi kuota listrik air cicilan',
+  salary: 'salary gaji upah pendapatan',
+  travel: 'travel transportasi bensin parkir ojol tiket',
+  investment: 'investment investasi aset saham reksadana tabungan',
+  entertainment: 'entertainment hiburan self reward nonton game',
+  health: 'health kesehatan dokter obat rumah sakit',
+  education: 'education pendidikan sekolah kuliah kursus buku',
+  family: 'family keluarga orang tua anak',
+  gift: 'gift hadiah donasi bonus uang saku',
+  transfer: 'transfer pindah dana kirim saldo',
+  other: 'other lainnya',
+};
+
+/**
+ * Checks if a transaction matches a search query across title, note, amount,
+ * pocket source/destination labels, and bilingual category keywords.
+ */
+export function matchesTransactionSearch(
+  tx: Transaction,
+  query: string,
+  pockets: Pocket[] = []
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+
+  if (tx.title.toLowerCase().includes(q)) return true;
+  if (tx.note && tx.note.toLowerCase().includes(q)) return true;
+  if (tx.amount.toString().includes(q)) return true;
+
+  // Match formatted currency queries such as "50.000", "50,000", or "Rp50.000"
+  if (/^(rp)?[\d.,\s]+$/i.test(q)) {
+    const digitsOnly = q.replace(/[^\d]/g, '');
+    if (digitsOnly.length > 0 && tx.amount.toString().includes(digitsOnly)) {
+      return true;
+    }
+  }
+
+  const catKeywords = CATEGORY_SEARCH_KEYWORDS[tx.category] || tx.category;
+  if (catKeywords.includes(q)) return true;
+
+  const pocketLabel = getTxPocketLabel(tx, pockets).toLowerCase();
+  if (pocketLabel && pocketLabel.includes(q)) return true;
+
+  return false;
+}
+
+
 

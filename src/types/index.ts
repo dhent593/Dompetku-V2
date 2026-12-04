@@ -33,6 +33,11 @@ export interface Transaction {
   pocketName?: string;
 }
 
+export interface YearlySummary {
+  income: number;
+  expense: number;
+}
+
 export interface PaymentCard {
   id: string;
   cardHolder: string;
